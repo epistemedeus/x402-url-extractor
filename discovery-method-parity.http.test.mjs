@@ -179,9 +179,10 @@ test("declared methods, tool text, catalogs, and output schemas stay aligned", {
       headers: declared.wrongMethod === "POST" ? { "content-type": "application/json" } : {},
       ...(declared.wrongMethod === "POST" ? { body: "{}" } : {}),
     });
-    assert.equal(wrong.status, 404, `${declared.wrongMethod} ${declared.path}`);
+    assert.equal(wrong.status, 405, `${declared.wrongMethod} ${declared.path}`);
+    assert.equal(wrong.headers.get("allow"), declared.method);
     assert.equal(wrong.headers.get("payment-required"), null);
-    await wrong.arrayBuffer();
+    assert.equal((await wrong.json()).next, "/.well-known/x402");
   }
   const extract = await fetch(`${merchant.base}/extract?url=https%3A%2F%2Fexample.com`);
   assert.equal(extract.status, 402);
