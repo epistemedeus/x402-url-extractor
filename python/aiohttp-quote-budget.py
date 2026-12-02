@@ -23,14 +23,29 @@ async def main(base, routes):
     if host:
         headers.update({"host": host, "x-forwarded-proto": "https"})
     async with aiohttp.ClientSession() as client:
-        for route in routes:
-            if not route.startswith("/"):
+        for case in routes:
+            request = {"route": case} if case.startswith("/") else json.loads(case)
+            route = request["route"]
+            method = request.get("method", "GET")
+            body = request.get("body")
+            if not route.startswith("/") or method not in ("GET", "POST"):
                 raise ValueError("expected an absolute request path")
             url = URL(base + route, encoded=True)
             try:
-                async with client.get(url, headers=headers, allow_redirects=False) as response:
-                    [(name, value)] = [(name, value) for name, value in response.raw_headers
-                                       if name.lower() == b"payment-required"]
+                async with client.request(method, url, headers=headers, json=body, allow_redirects=False) as response:
+                    quote_fields = [(name, value) for name, value in response.raw_headers
+                                    if name.lower() == b"payment-required"]
+                    if response.status != 402:
+                        payload = await response.json()
+                        responses.append({
+                            "status": response.status,
+                            "code": payload.get("code"),
+                            "charged": payload.get("charged"),
+                            "paymentHeaders": sum(name.lower() in (b"payment-required", b"www-authenticate")
+                                                  for name, _ in response.raw_headers),
+                        })
+                        continue
+                    [(name, value)] = quote_fields
                     version = response.version
                     status_line = f"HTTP/{version.major}.{version.minor} {response.status} {response.reason}\r\n"
                     field_bytes = sum(len(key) + len(val) + 4 for key, val in response.raw_headers)

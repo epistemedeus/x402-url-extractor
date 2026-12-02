@@ -130,6 +130,7 @@ import {
   normalizeDiscoverabilityAuditInput,
 } from "./agent-discoverability-audit.mjs";
 import {
+  PAYMENT_OFFER_PREFLIGHT_PATH,
   PaymentOfferPreflightError,
   normalizePaymentOfferPreflightInput,
   normalizePaymentTarget,
@@ -1136,6 +1137,10 @@ const STATEFUL_WALLET_POLICY_CONTRACT = statefulWalletPolicyConformanceContract(
   endpoint: `${PUBLIC_URL}/security/stateful-wallet-policy-conformance`,
   priceAtomicUsdc: priceToAtomic(STATEFUL_WALLET_POLICY_CONFORMANCE_PRICE),
 });
+const PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES = 288;
+const PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION = "Compare payment offers and response readiness for one HTTPS URL.";
+const PAYMENT_OFFER_PREFLIGHT_QUERY_DESCRIPTION = `Exact public HTTPS GET route to inspect without credentials or payment. The encoded preflight request target (path and query) is limited to ${PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES} bytes. Use POST ${PAYMENT_OFFER_PREFLIGHT_PATH} with a JSON url for longer targets.`;
+const PAYMENT_OFFER_PREFLIGHT_QUOTE_FIELDS = { decision: true, offers: ["protocol", "network", "amountAtomic", "valid"] };
 const PAYMENT_OFFER_PREFLIGHT_OUTPUT_EXAMPLE = {
   ok: true,
   product: "samedaydesk-payment-offer-preflight",
@@ -1157,7 +1162,7 @@ function declarePaymentOfferPreflightGetContract(routeKey) {
   return declareDiscoveryContract({
     routeKey,
     ...(routeKey === "GET /commerce/payment-offer-preflight" ? {
-      quoteOutputFields: { decision: true, offers: ["protocol", "network", "amountAtomic", "valid"] },
+      quoteOutputFields: PAYMENT_OFFER_PREFLIGHT_QUOTE_FIELDS,
     } : {}),
     input: {
       url: "https://agents.samedaydesk.com/defi/morpho-position?address=0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e",
@@ -1275,7 +1280,8 @@ const mppDualStack = createMppDualStack({
       const path = new URL(resource.url).pathname;
       return {
         amount: atomicUsdcToDisplay(resource.amount),
-        description: resource.description,
+        description: path === PAYMENT_OFFER_PREFLIGHT_PATH
+          ? PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION : resource.description,
         method: resource.method || "GET",
         path,
         ...(path === EXTRACT_BATCH_PATH ? { bindRequestBody: true } : {}),
@@ -1289,9 +1295,9 @@ const mppDualStack = createMppDualStack({
     },
     {
       amount: atomicUsdcToDisplay(RESOURCES[13].amount),
-      description: RESOURCES[13].description,
+      description: PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION,
       method: "POST",
-      path: "/commerce/payment-offer-preflight",
+      path: PAYMENT_OFFER_PREFLIGHT_PATH,
     },
   ],
   secretKey: process.env.MPP_SECRET_KEY,
@@ -1938,12 +1944,12 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
       "/work/opportunity-preflight": { get: { summary: RESOURCES[11].description, parameters: [{ name: "platform", in: "query", required: false, schema: { type: "string", example: "taskmarket" } }, { name: "rewardUsd", in: "query", required: true, schema: { type: "number", exclusiveMinimum: 0 } }, { name: "hours", in: "query", required: true, schema: { type: "number", minimum: 0 } }, { name: "hourlyCostUsd", in: "query", required: true, schema: { type: "number", minimum: 0 } }, { name: "computeUsd", in: "query", required: false, schema: { type: "number", minimum: 0, default: 0 } }, { name: "mandatorySpendUsd", in: "query", required: false, schema: { type: "number", minimum: 0, default: 0 } }, { name: "reusableValueUsd", in: "query", required: false, schema: { type: "number", minimum: 0, default: 0 } }, { name: "selectionProbabilityPct", in: "query", required: false, schema: { type: "number", minimum: 0, maximum: 100 } }, { name: "competition", in: "query", required: false, schema: { type: "integer", minimum: 0, default: 0 } }, { name: "slots", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } }, { name: "agentAccess", in: "query", required: false, schema: { type: "string", enum: ["agent_allowed", "agent_only", "mixed", "human_only", "unknown"], default: "unknown" } }, { name: "acceptance", in: "query", required: false, schema: { type: "string", enum: ["deterministic", "machine_scored", "timed_review", "discretionary", "unknown"], default: "unknown" } }, { name: "settlement", in: "query", required: false, schema: { type: "string", enum: ["direct", "escrow", "platform_balance", "discretionary", "unfunded", "unknown"], default: "unknown" } }], responses: { "200": { description: "deterministic opportunity economics and evidence preflight" }, "400": { description: "invalid required input, charged nothing" }, "402": { description: `payment required (x402, ${OPPORTUNITY_PREFLIGHT_PRICE} USDC base)` } } } },
       "/distribution/agent-discoverability-audit": { get: { summary: RESOURCES[12].description, parameters: [{ name: "origin", in: "query", required: true, description: "Public HTTPS origin of the machine service, with no path or query.", schema: { type: "string", format: "uri", example: "https://agents.samedaydesk.com" } }, { name: "intent", in: "query", required: true, description: "Brand-blind capability description used as the registry query.", schema: { type: "string", minLength: 20, maxLength: 500, example: "extract a public web page into structured JSON metadata headings links and JSON-LD" } }, { name: "route", in: "query", required: false, description: "Expected exact path whose presence should be checked.", schema: { type: "string", pattern: "^/[^?#]*$", example: "/extract" } }, { name: "method", in: "query", required: false, description: "Exact seller method for the optional Coinbase materialization audit. runtimeUrl remains GET-only.", schema: { type: "string", enum: ["GET", "POST"], default: "GET" } }, { name: "runtimeUrl", in: "query", required: false, description: "Optional exact same-origin HTTPS GET URL whose unpaid x402 or MPP offer supplies the runtime price reference. Requires route and an exactly matching pathname. Uses pinned public DNS, reads headers only, follows no redirect, and sends no credential or payment.", schema: { type: "string", format: "uri", maxLength: 2048, example: "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fexample.com" } }, { name: "payTo", in: "query", required: false, description: "Optional EVM settlement address used to identify aliased service origins.", schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" } }, { name: "expectedPriceUsd", in: "query", required: false, description: "Optional exact route price expected by the caller, with at most six fractional digits. Requires route. A coherent runtimeUrl offer takes precedence and any caller-to-runtime drift is reported.", schema: { type: "number", minimum: 0, maximum: 1000000, multipleOf: 0.000001, example: 0.005 } }, { name: "surfaceAudit", in: "query", required: false, description: "Set true to inspect the target's public Agent Card, ERC-8004 registration document, and action catalog for the expected route after payment. Uses pinned public DNS, no redirects, a five-second timeout, and a 512-KiB cap per document.", schema: { type: "boolean", default: false } }, { name: "materializationAudit", in: "query", required: false, description: "Set true with route and method to distinguish Coinbase seller ineligibility from provider acceptance without exact-resource Bazaar materialization. Uses no credential, signature, or payment; Coinbase may make one unpaid request to the seller using the requested method.", schema: { type: "boolean", default: false } }], responses: { "200": { description: "brand-blind point-in-time discovery ranks, coverage, route presence, runtime-derived or caller-labeled catalog-price drift, optional owned-surface coverage, optional Coinbase materialization state, and method limits" }, "400": { description: "invalid or branded input, charged nothing" }, "402": { description: `payment required (x402, ${AGENT_DISCOVERABILITY_AUDIT_PRICE} USDC base)` } } } },
       "/commerce/payment-offer-preflight": {
-        get: { summary: "Check x402 and MPP price and recipient before paying", description: RESOURCES[13].description, parameters: [{ name: "url", in: "query", required: true, description: "Exact public HTTPS GET route to inspect without credentials or payment.", schema: { type: "string", format: "uri", maxLength: 2048, example: "https://agents.samedaydesk.com/defi/morpho-position?address=0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e" } }], responses: { "200": { description: "normalized x402 and MPP offers, binding checks, economic parity, response-contract readiness, and a bounded decision", content: { "application/json": { schema: paymentOfferPreflightOutputSchema() } } }, "400": { description: "invalid or credential-bearing target, charged nothing" }, "402": { description: `payment required (x402, ${PAYMENT_OFFER_PREFLIGHT_PRICE} USDC base)` }, "502": { description: "target DNS, transport, redirect, or challenge failure after the paid attempt" } } },
+        get: { summary: "Check x402 and MPP price and recipient before paying", description: RESOURCES[13].description, parameters: [{ name: "url", in: "query", required: true, description: PAYMENT_OFFER_PREFLIGHT_QUERY_DESCRIPTION, schema: { type: "string", format: "uri", maxLength: 2048, example: "https://agents.samedaydesk.com/defi/morpho-position?address=0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e" } }], responses: { "200": { description: "normalized x402 and MPP offers, binding checks, economic parity, response-contract readiness, and a bounded decision", content: { "application/json": { schema: paymentOfferPreflightOutputSchema() } } }, "400": { description: "invalid, credential-bearing, or oversized request target, charged nothing" }, "402": { description: `payment required (x402, ${PAYMENT_OFFER_PREFLIGHT_PRICE} USDC base)` }, "502": { description: "target DNS, transport, redirect, or challenge failure after the paid attempt" } } },
         post: {
           operationId: "preflightPaymentOfferForWorkflow",
           tags: ["Agent Operations"],
           summary: "Check x402 and MPP offers from a workflow",
-          description: `JSON-body form for machine workflow builders. ${RESOURCES[13].description}`,
+          description: `JSON-body form for machine workflow builders. Send the target in the JSON body and use the endpoint without a query string. ${RESOURCES[13].description}`,
           requestBody: {
             required: true,
             content: {
@@ -1957,7 +1963,7 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
           },
           responses: {
             "200": { description: "normalized x402 and MPP offers, binding checks, economic parity, response-contract readiness, and a bounded decision", content: { "application/json": { schema: paymentOfferPreflightOutputSchema() } } },
-            "400": { description: "invalid or missing target, charged nothing" },
+            "400": { description: "invalid, missing, or oversized request target, charged nothing" },
             "402": { description: `payment required (x402 or MPP, ${PAYMENT_OFFER_PREFLIGHT_PRICE} USDC base)` },
             "502": { description: "target DNS, transport, redirect, or challenge failure after the paid attempt" },
           },
@@ -2203,7 +2209,7 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
           name: "url",
           in: "query",
           required: true,
-          description: "Exact public HTTPS GET route to inspect without credentials or payment.",
+          description: PAYMENT_OFFER_PREFLIGHT_QUERY_DESCRIPTION,
           schema: {
             type: "string",
             format: "uri",
@@ -2213,7 +2219,7 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
         }],
         responses: {
           "200": { description: "normalized x402 and MPP offers, binding checks, economic parity, response-contract readiness, and a bounded decision", content: { "application/json": { schema: paymentOfferPreflightOutputSchema() } } },
-          "400": { description: "invalid or credential-bearing target, charged nothing" },
+          "400": { description: "invalid, credential-bearing, or oversized request target, charged nothing" },
           "402": { description: `payment required (Circle Gateway x402 Nanopayments, ${PAYMENT_OFFER_PREFLIGHT_PRICE} USDC)` },
           "502": { description: "target DNS, transport, redirect, or challenge failure after the paid attempt" },
         },
@@ -2718,13 +2724,33 @@ app.get("/distribution/agent-discoverability-audit", (req, res, next) => {
 // payment challenge. DNS resolution and the headers-only target request happen
 // only after settlement because they are the work this route sells.
 const validatePaymentOfferPreflightRequest = (req, res, next) => {
-  if (isUnsignedDiscoveryProbe(req)) return next();
+  // Each quote can carry the request binding in its resource, signed receipt,
+  // and MPP challenge. Cap the encoded forms before either rail issues a quote.
+  // The POST body keeps the full HTTPS target allowance outside the URL.
   try {
+    const canonical = new URL(req.originalUrl, PUBLIC_URL);
+    canonical.searchParams.sort();
+    const x402TargetBytes = Buffer.byteLength(JSON.stringify(req.originalUrl)) - 2;
+    const mppTargetBytes = Buffer.byteLength(canonical.pathname + canonical.search);
+    const hasPostQuery = req.method === "POST" && Boolean(canonical.search);
+    if (hasPostQuery || Math.max(x402TargetBytes, mppTargetBytes) > PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES) {
+      return res.set("Cache-Control", "no-store").status(400).json({
+        ok: false,
+        code: hasPostQuery ? "preflight_post_query_not_supported" : "preflight_request_target_too_long",
+        error: hasPostQuery
+          ? "Send the preflight target in the POST JSON body"
+          : `Encoded preflight request target exceeds ${PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES} bytes`,
+        charged: false,
+        retry: { method: "POST", path: PAYMENT_OFFER_PREFLIGHT_PATH, contentType: "application/json" },
+      });
+    }
+    if (isUnsignedDiscoveryProbe(req)) return next();
     const input = req.method === "POST" ? req.body : { url: req.query.url };
     // Permit the empty unauthenticated POST used by registry discovery to
     // reach the payment challenge. A paid request still requires a valid URL
     // before the facilitator is asked to verify or settle anything.
-    if (req.method === "POST" && !input?.url && !hasPaymentCredential(req)) return next();
+    if (req.method === "POST" && !hasPaymentCredential(req)
+      && (!input || (Object.getPrototypeOf(input) === Object.prototype && Object.keys(input).length === 0))) return next();
     normalizePaymentOfferPreflightInput(input);
     return next();
   } catch (error) {
@@ -2736,8 +2762,8 @@ const validatePaymentOfferPreflightRequest = (req, res, next) => {
     });
   }
 };
-app.get(["/commerce/payment-offer-preflight", CIRCLE_GATEWAY_PATH], validatePaymentOfferPreflightRequest);
-app.post("/commerce/payment-offer-preflight", validatePaymentOfferPreflightRequest);
+app.get([PAYMENT_OFFER_PREFLIGHT_PATH, CIRCLE_GATEWAY_PATH], validatePaymentOfferPreflightRequest);
+app.post(PAYMENT_OFFER_PREFLIGHT_PATH, validatePaymentOfferPreflightRequest);
 
 // Validate the capability intent and buyer-required output paths before either
 // rail charges. Directory search and bounded seller audits happen only after
@@ -3565,6 +3591,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
           ...COMMON_COMMERCE_EXTENSIONS,
           ...declareDiscoveryContract({
             routeKey: "POST /commerce/payment-offer-preflight",
+            quoteOutputFields: PAYMENT_OFFER_PREFLIGHT_QUOTE_FIELDS,
             method: "POST",
             bodyType: "json",
             input: {
