@@ -126,7 +126,10 @@ async function checkAuditQuote(base, route, t) {
   assert.deepEqual(JSON.parse(Buffer.from(encodedWithReceipt, "base64")), {
     ...quote, extensions: { ...quote.extensions, "offer-receipt": offerReceipt },
   });
-  assert.deepEqual(mirrored.body, { ...legacy, extensions: withReceipt.extensions });
+  const { type, title, status, detail, help, ...paymentBody } = legacy;
+  assert.deepEqual(mirrored.body, { ...paymentBody, extensions: withReceipt.extensions });
+  assert.deepEqual({ type, title, status }, { type: "about:blank", title: "Payment Required", status: 402 });
+  assert.ok(help.fix && help.url && detail.includes(help.fix) && detail.includes(help.url));
   return { quote, legacy, bytes };
 }
 
