@@ -43,7 +43,7 @@ function declareQuoteOutput(example, fields) {
  * the wire and the local projection.
  */
 export function declareDiscoveryContract(config = {}) {
-  const { output, outputSchema, routeKey, publishOutputExample = true, quoteOutputFields, ...rest } = config;
+  const { output, outputSchema, routeKey, publishOutputExample = true, quoteOutputFields, compactQuote = false, ...rest } = config;
   if (quoteOutputFields && (!routeKey?.startsWith("GET ") || !publishOutputExample)) {
     throw new Error("Partial quote examples require a GET route with a full discovery example");
   }
@@ -92,7 +92,7 @@ export function declareDiscoveryContract(config = {}) {
       extension.schema.properties.output.properties.example = compact.schema;
       const result = validateDiscoveryExtension(extension);
       if (!result.valid) throw new Error(`Invalid partial quote example for ${routeKey}: ${result.errors.join("; ")}`);
-      quoteOutputs.set(routeKey, structuredClone(compact));
+      quoteOutputs.set(routeKey, { ...structuredClone(compact), compactQuote });
     }
     outputContracts.set(routeKey, structuredClone({ example: output.example, schema: outputSchema }));
     requestContracts.set(routeKey, structuredClone({ example: extension.info.input, schema: extension.schema.properties.input }));

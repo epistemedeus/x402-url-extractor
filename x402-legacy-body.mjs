@@ -87,6 +87,25 @@ function legacyPaymentRequired(decoded) {
   };
 }
 
+// The payment-offer preflight header carries exact terms and a small
+// discovery declaration. The original declaration remains in the JSON body
+// and public discovery document.
+function compactPreflightQuote(quote, bazaar) {
+  const { url, mimeType } = quote.resource;
+  quote.resource = { url, ...(mimeType && { mimeType }) };
+  for (const name of ["payment-identifier", "builder-code", "offer-receipt"]) {
+    const extension = quote.extensions[name];
+    if (extension?.info) delete extension.schema;
+  }
+  const query = bazaar.schema.properties.input.properties.queryParams;
+  const { type, maxLength } = query.properties.url;
+  bazaar.schema = {
+    properties: {
+      input: { properties: { queryParams: { required: query.required, properties: { url: { type, maxLength } } } } },
+    },
+  };
+}
+
 function projectBazaarQuote(quote) {
   const { info, schema } = quote.extensions?.bazaar || {};
   const properties = schema?.properties?.output?.properties;
@@ -101,6 +120,7 @@ function projectBazaarQuote(quote) {
   if (partial) {
     bazaar.info.output = partial.info;
     bazaar.schema.properties.output.properties.example = partial.schema;
+    if (partial.compactQuote) compactPreflightQuote(projected, bazaar);
   } else {
     delete bazaar.schema.properties.output.properties.example;
   }

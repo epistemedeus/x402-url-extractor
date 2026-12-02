@@ -1,4 +1,5 @@
 import { mountDeliveryJournalCoverage } from "./delivery-journal-coverage-http.mjs";
+import { COMMONS_DIAGNOSE_PATH, createCommonsDiagnose } from "./commons-diagnose.mjs";
 import {
   mountExtractionTrial, EXTRACTION_TRIAL_DISCOVERY, createExtractionTrialBudget, executeBoundedTrialRead,
   TRIAL_READ_MCP_TOOL, trialReadMcpAnnotations, trialReadMcpDescription, trialReadMcpInputSchema, trialReadMcpOutputSchema,
@@ -606,6 +607,20 @@ app.use((error, req, res, next) => {
   res.set("Cache-Control", "no-store");
   return res.status(400).json({ ok: false, error: "invalid_json", charged: false });
 });
+const commonsDiagnose = process.env.COMMONS_DIAGNOSE_ENABLED === "1" ? createCommonsDiagnose({
+  ...(process.env.NODE_ENV === "test" && process.env.COMMONS_DIAGNOSE_LOOPBACK && {
+    origin: `http://127.0.0.1:${Number(process.env.COMMONS_DIAGNOSE_LOOPBACK)}`,
+  }),
+}) : null;
+if (commonsDiagnose) {
+  app.get(COMMONS_DIAGNOSE_PATH, async (req, res) => {
+    if (req.method !== "GET") return res.set("Allow", "GET").status(405).end();
+    const { status, body } = await commonsDiagnose(req.query);
+    return res.set("Cache-Control", "no-store").status(status)
+      .type(status === 200 ? "application/json" : "application/problem+json").json(body);
+  });
+}
+
 app.get(CAREERS_BOARD_COLD_PATH, function serveCareersBoardColdRecipe(_req, res) {
   res.set("Cache-Control", "public, max-age=300");
   return res.json(careersBoardColdRecipeBody());
@@ -1153,6 +1168,7 @@ function declarePaymentOfferPreflightGetContract(routeKey) {
     routeKey,
     ...(routeKey === "GET /commerce/payment-offer-preflight" ? {
       quoteOutputFields: { decision: true, offers: ["protocol", "network", "amountAtomic", "valid"] },
+      compactQuote: process.env.COMMONS_X402_PREFLIGHT_COMPACT === "1",
     } : {}),
     input: {
       url: "https://agents.samedaydesk.com/defi/morpho-position?address=0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e",
@@ -4598,6 +4614,21 @@ if (!routeBindingInspectOnly) {
 import("./mcp-server.mjs")
   .then(({ mountMcp, mcpCallArguments }) => {
     const mcpTools = [
+        ...(commonsDiagnose ? [{
+          name: "commons.diagnose",
+          free: true,
+          method: "GET",
+          route: COMMONS_DIAGNOSE_PATH,
+          price: "$0",
+          description: "Check the public response of an x402, MPP, MCP or A2A endpoint for free and get the matching fixes.",
+          inputSchema: { url: z.string(), kind: z.enum(["auto", "x402", "mpp", "mcp", "a2a"]).optional() },
+          annotations: { readOnlyHint: true, openWorldHint: true },
+          run: async (args) => {
+            const { status, body } = await commonsDiagnose(args);
+            return status === 200 ? body : { ...body, ok: false, charged: false };
+          },
+          tags: ["commons", "diagnose", "free"],
+        }] : []),
         ...(isPageChangeHttpEnabled() ? [{
           name: "page_change",
           free: true,

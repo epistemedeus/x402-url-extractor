@@ -3,6 +3,9 @@ import { trialReadMcpDescription } from "./extraction-trial.mjs";
 import { EXTRACT_EXCERPT_OPTION_DESCRIPTION } from "./extract-excerpt-budget.mjs";
 
 const TOOL_METADATA = Object.freeze({
+  "commons.diagnose": {
+    title: "Check a Public Payment or Agent Endpoint",
+  },
   extract: {
     title: "Extract Web Page as Structured JSON",
     description: `Extract metadata, Open Graph/Twitter tags, JSON-LD, headings, links, a bounded excerpt, and AI-readiness flags from a public HTTP(S) page. Set textExcerptLimitChars to adjust the excerpt. ${EXTRACT_EXCERPT_OPTION_DESCRIPTION} Use \`read\` instead for Markdown. Follows redirects with SSRF, timeout, and size guards; no JavaScript.`,
