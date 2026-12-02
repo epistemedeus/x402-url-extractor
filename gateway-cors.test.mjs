@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { unsignedFacilitator } from "./test/fixtures/unsigned-facilitator.mjs";
 
 import {
   BROWSER_AGENT_CORS_ALLOW_HEADERS,
@@ -126,10 +127,12 @@ test("preflight is 204 and a later credentials header is dropped", async () => {
 test("live gateway preflight, discovery GET, and unpaid 402 stay intact", { timeout: 60_000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "samedaydesk-gateway-cors-"));
   const port = await unusedPort();
-  const child = spawn(process.execPath, ["server.js"], {
+  const facilitator = await unsignedFacilitator(t);
+  const child = spawn(process.execPath, ["--import", "./test/independent-recovery-preload.mjs", "server.js"], {
     cwd,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      ...facilitator,
       PORT: String(port),
       COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
@@ -261,7 +264,10 @@ test("live gateway preflight, discovery GET, and unpaid 402 stay intact", { time
   const unrelated = await fetch(`${base}/extract`, { method: "OPTIONS", headers: {
     origin, "access-control-request-method": "GET", "access-control-request-headers": "payment-signature",
   } });
-  assert.equal(unrelated.headers.get("access-control-allow-origin"), null);
+  assert.equal(unrelated.status, 204);
+  assert.equal(unrelated.headers.get("access-control-allow-origin"), "*");
+  assert.equal(unrelated.headers.get("access-control-allow-credentials"), null);
+  assert.ok(unrelated.headers.get("access-control-allow-headers").includes("payment-signature"));
   const mcp = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": negotiated });
   assert.equal(mcp.headers.get("access-control-allow-origin"), "*");
   assert.equal(mcp.headers.get("access-control-allow-credentials"), null);

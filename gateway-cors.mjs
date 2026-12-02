@@ -20,6 +20,9 @@ export const BROWSER_AGENT_CORS_ALLOW_METHODS = "GET, POST, OPTIONS";
 export const BROWSER_AGENT_CORS_ALLOW_HEADERS = "content-type";
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
 const A2A_VERSION_HEADER = "a2a-version";
+const PAID_BROWSER_ALLOW_HEADERS = [
+  "content-type", "payment-signature", "x-payment", "x-payment-signature", "authorization", "idempotency-key",
+].join(", ");
 export const BROWSER_AGENT_CORS_MAX_AGE = "86400";
 
 // Response headers this gateway actually writes or replays for x402 and MPP.
@@ -69,24 +72,75 @@ function blockCredentialHeader(res) {
   };
 }
 
-export function browserAgentCorsMiddleware(req, res, next) {
-  if (!isBrowserAgentCorsPath(req.path)) return next();
-  const policy = BROWSER_AGENT_CORS_POLICY;
-  const isA2aCatalog = req.path === A2A_CATALOG_PATH;
-  blockCredentialHeader(res);
-  res.setHeader("Access-Control-Allow-Origin", policy.allowOrigin);
-  if (!isA2aCatalog) res.setHeader("Access-Control-Expose-Headers", policy.exposeHeaders);
-  if (String(req.method || "GET").toUpperCase() !== "OPTIONS") return next();
-  res.setHeader("Access-Control-Allow-Methods", isA2aCatalog ? "POST, OPTIONS" : policy.allowMethods);
-  // The stateless MCP transport still negotiates the version in initialize.
-  // The normal client sends that version on later requests; do not authorize
-  // credential or payment headers here (MCP payment stays in JSON-RPC _meta).
-  const versionHeader = isA2aCatalog ? A2A_VERSION_HEADER
-    : req.path === "/mcp" ? MCP_PROTOCOL_VERSION_HEADER : null;
-  res.setHeader("Access-Control-Allow-Headers", versionHeader
-    ? `${policy.allowHeaders}, ${versionHeader}` : policy.allowHeaders);
-  res.setHeader("Access-Control-Max-Age", policy.maxAge);
-  res.status(204);
-  res.setHeader("Content-Length", "0");
-  return res.end();
+function paidBrowserMethods(document) {
+  return new Map(Object.entries(document.paths).flatMap(([path, item]) => {
+    const paid = ["get", "post"].filter(method => item[method]?.responses?.["402"]);
+    if (!paid.length) return [];
+    const methods = paid.flatMap(method => method === "get" ? ["GET", "HEAD"] : ["POST"]);
+    return [[path, [...methods, "OPTIONS"].join(", ")]];
+  }));
 }
+
+export function declarePaidBrowserCors(document) {
+  const routes = paidBrowserMethods(document);
+  const header = value => ({ schema: { type: "string", const: value } });
+  for (const [path, methods] of routes) {
+    const item = document.paths[path];
+    const expose = header(BROWSER_AGENT_CORS_POLICY.exposeHeaders);
+    const allowOrigin = header(BROWSER_AGENT_CORS_POLICY.allowOrigin);
+    for (const operation of [item.get, item.post]) {
+      if (!operation?.responses?.["402"]) continue;
+      for (const [status, response] of Object.entries(operation.responses)) {
+        response.headers = {
+          ...response.headers,
+          "Access-Control-Allow-Origin": allowOrigin,
+          "Access-Control-Expose-Headers": expose,
+          ...(status === "402" ? {
+            "PAYMENT-REQUIRED": { description: "Base64-encoded x402 v2 quote, when offered.", schema: { type: "string" } },
+          } : status === "200" ? {
+            "PAYMENT-RESPONSE": { description: "Base64-encoded x402 settlement response, when paid through x402.", schema: { type: "string" } },
+          } : {}),
+        };
+      }
+    }
+    item.options = {
+      operationId: `${(item.get || item.post).operationId}CorsPreflight`,
+      security: [],
+      responses: { "204": {
+        description: "Unpaid browser preflight",
+        headers: {
+          "Access-Control-Allow-Origin": allowOrigin,
+          "Access-Control-Expose-Headers": expose,
+          "Access-Control-Allow-Methods": header(methods),
+          "Access-Control-Allow-Headers": header(PAID_BROWSER_ALLOW_HEADERS),
+          "Access-Control-Max-Age": header(BROWSER_AGENT_CORS_POLICY.maxAge),
+        },
+      } },
+    };
+  }
+  return routes;
+}
+
+export function createBrowserAgentCorsMiddleware({ paidMethods = () => undefined } = {}) {
+  return function browserAgentCors(req, res, next) {
+    const paid = paidMethods(req.path.toLowerCase().replace(/\/+$/, ""));
+    if (!paid && !isBrowserAgentCorsPath(req.path)) return next();
+    const policy = BROWSER_AGENT_CORS_POLICY;
+    const isA2aCatalog = req.path === A2A_CATALOG_PATH;
+    blockCredentialHeader(res);
+    res.setHeader("Access-Control-Allow-Origin", policy.allowOrigin);
+    if (!isA2aCatalog) res.setHeader("Access-Control-Expose-Headers", policy.exposeHeaders);
+    if (String(req.method || "GET").toUpperCase() !== "OPTIONS") return next();
+    res.setHeader("Access-Control-Allow-Methods", paid || (isA2aCatalog ? "POST, OPTIONS" : policy.allowMethods));
+    const versionHeader = isA2aCatalog ? A2A_VERSION_HEADER
+      : req.path === "/mcp" ? MCP_PROTOCOL_VERSION_HEADER : null;
+    res.setHeader("Access-Control-Allow-Headers", paid ? PAID_BROWSER_ALLOW_HEADERS
+      : versionHeader ? `${policy.allowHeaders}, ${versionHeader}` : policy.allowHeaders);
+    res.setHeader("Access-Control-Max-Age", policy.maxAge);
+    res.status(204);
+    res.setHeader("Content-Length", "0");
+    return res.end();
+  };
+}
+
+export const browserAgentCorsMiddleware = createBrowserAgentCorsMiddleware();

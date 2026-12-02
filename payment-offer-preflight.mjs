@@ -7,6 +7,8 @@ import { SCHEMAS, evaluateOfferCoherence, evaluateResponseContract } from "agent
 import { z } from "zod";
 import { merchantInteger } from "./merchant-zod4-values.mjs";
 
+export const PAYMENT_OFFER_PREFLIGHT_PATH = "/commerce/payment-offer-preflight";
+
 const MAX_URL_LENGTH = 2_048;
 const MAX_HEADER_VALUE_BYTES = 64 * 1024;
 const MAX_OPENAPI_BYTES = 1_000_000;

@@ -1,5 +1,6 @@
 import { createGatewayMiddleware } from "@circle-fin/x402-batching/server";
 import { sanitizeResourceServiceMetadata } from "@x402/extensions";
+import { OFFER_RECEIPT } from "@x402/extensions/offer-receipt";
 import {
   CHAIN_CONFIGS,
   GATEWAY_AUTH_VALIDITY_WINDOW_SECONDS,
@@ -37,10 +38,11 @@ function normalizeResourceMetadata(value = {}) {
   return normalized;
 }
 
-function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, extensions = {} } = {}) {
+function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, extensions = {}, offerReceipt }) {
   if (Object.keys(resourceMetadata).length === 0 && Object.keys(extensions).length === 0) return middleware;
   return function paymentRequiredPayloadPatch(req, res, next) {
     const setHeader = res.setHeader;
+    let quote;
     res.setHeader = function setHeaderWithPayloadPatch(name, value) {
       if (String(name).toLowerCase() === "payment-required") {
         if (typeof value !== "string") throw new Error("Circle Gateway PAYMENT-REQUIRED header is invalid");
@@ -48,18 +50,39 @@ function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, ex
         if (payload?.x402Version !== 2 || !payload.resource || typeof payload.resource !== "object") {
           throw new Error("Circle Gateway PAYMENT-REQUIRED payload is invalid");
         }
-        value = Buffer.from(JSON.stringify({
+        quote = {
           ...payload,
           resource: { ...payload.resource, ...resourceMetadata },
           ...(Object.keys(extensions).length > 0 ? {
             extensions: { ...(payload.extensions || {}), ...extensions },
           } : {}),
-        })).toString("base64");
+        };
+        value = encodeQuote(quote);
       }
       return setHeader.call(this, name, value);
     };
+    if (offerReceipt && extensions[OFFER_RECEIPT]) {
+      const end = res.end;
+      res.end = function endWithSignedOffer(...args) {
+        if (this.statusCode !== 402 || !quote) return end.apply(this, args);
+        offerReceipt.enrichPaymentRequiredResponse(extensions[OFFER_RECEIPT], {
+          paymentRequiredResponse: quote, requirements: quote.accepts,
+        }).then(signed => {
+          if (signed) {
+            quote.extensions[OFFER_RECEIPT] = signed;
+            setHeader.call(this, "PAYMENT-REQUIRED", encodeQuote(quote));
+          }
+          end.apply(this, args);
+        }).catch(next);
+        return this;
+      };
+    }
     return middleware(req, res, next);
   };
+}
+
+function encodeQuote(quote) {
+  return Buffer.from(JSON.stringify(quote)).toString("base64");
 }
 
 export function buildCircleGatewayRoute({
@@ -70,6 +93,7 @@ export function buildCircleGatewayRoute({
   description = "Compare x402 and MPP payment offers before buyer authorization.",
   resourceMetadata = {},
   extensions = {},
+  offerReceipt,
   middlewareFactory = createGatewayMiddleware,
 } = {}) {
   const seller = normalizeSellerAddress(sellerAddress);
@@ -113,7 +137,7 @@ export function buildCircleGatewayRoute({
     enabled: true,
     middleware: withPaymentRequiredPayloadPatch(
       gateway.require(normalizedPrice.display),
-      { resourceMetadata: normalizedResourceMetadata, extensions },
+      { resourceMetadata: normalizedResourceMetadata, extensions, offerReceipt },
     ),
     resource,
     facilitatorUrl,
