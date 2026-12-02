@@ -2,6 +2,9 @@
 const apiOrigin = "https://api.neomorphic.io";
 const skill = "https://neomorphic.io/commons/skill.md";
 export const COMMONS_DIAGNOSE_PATH = "/commons/diagnose";
+export const COMMONS_DIAGNOSE_TOOL = "commons.diagnose";
+export const COMMONS_DIAGNOSE_KINDS = ["auto", "x402", "mpp", "mcp", "a2a"];
+export const COMMONS_DIAGNOSE_DESCRIPTION = "Check the public response of an x402, MPP, MCP or A2A endpoint for free and get the matching fixes.";
 
 function problem(status, code, title, detail) {
   return { status, body: {

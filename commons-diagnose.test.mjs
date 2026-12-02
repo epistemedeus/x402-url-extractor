@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client as CurrentClient, StreamableHTTPClientTransport as CurrentTransport } from "@modelcontextprotocol/client";
@@ -71,9 +72,7 @@ async function mount(t) {
 
   const scratch = await mkdtemp(join(tmpdir(), "commons-gateway-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
-  const child = spawn(process.execPath, ["server.js"], {
-    cwd: new URL(".", import.meta.url),
-    env: {
+  const env = {
       PATH: process.env.PATH, NODE_ENV: "test", PORT: String(port), PUBLIC_URL: `https://${merchant}`,
       COMMERCE_DATA_DIR: scratch, COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
       FACILITATOR: "xpay", FACILITATOR_URL: `http://127.0.0.1:${facilitatorPort}`,
@@ -81,7 +80,9 @@ async function mount(t) {
       X402_BUILDER_CODE: "bc_a", MPP_SECRET_KEY: "disposable-mpp-quote-fixture-key",
       RECEIPT_SIGNING_PRIVATE_KEY: "0x" + "12".repeat(32),
       COMMONS_DIAGNOSE_ENABLED: "1", COMMONS_DIAGNOSE_LOOPBACK: String(upstreamPort), COMMONS_X402_PREFLIGHT_COMPACT: "1",
-    },
+  };
+  const child = spawn(process.execPath, ["server.js"], {
+    cwd: new URL(".", import.meta.url), env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = once(child, "close");
@@ -104,7 +105,7 @@ async function mount(t) {
   child.once("exit", (code) => ready.reject(new Error(`gateway exited ${code}: ${log}`)));
   const timer = setTimeout(() => ready.reject(new Error(log)), 15_000);
   try { await ready.promise; } finally { clearTimeout(timer); }
-  return { port, calls, facilitatorCalls, verification, activate: () => { received = true; } };
+  return { port, calls, facilitatorCalls, verification, env, activate: () => { received = true; } };
 }
 
 function http(port, route, headers = {}) {
@@ -148,7 +149,7 @@ test("the mounted free GET and MCP tool recover through the one upstream and the
   m.activate();
   const received = await http(m.port, tail, { authorization: "Bearer discarded", cookie: "discarded=true" });
   assert.equal(received.status, 200);
-  assert.deepEqual(received.body, publicObservation);
+  assert.deepEqual(received.body, { ...publicObservation, charged: false });
   assert.equal(received.headers["www-authenticate"], undefined);
 
   for (const [client, transport] of [
@@ -161,7 +162,7 @@ test("the mounted free GET and MCP tool recover through the one upstream and the
       assert.ok(listed.tools.some(({ name }) => name === "commons.diagnose"));
       const ok = await client.callTool({ name: "commons.diagnose", arguments: { url: diagnoseTarget, kind: "x402" } });
       assert.equal(ok.isError, undefined);
-      assert.deepEqual(JSON.parse(ok.content[0].text), publicObservation);
+      assert.deepEqual(JSON.parse(ok.content[0].text), { ...publicObservation, charged: false });
       const bad = await client.callTool({ name: "commons.diagnose", arguments: { url: "https://127.0.0.1" } });
       assert.equal(bad.isError, true);
       assert.equal(JSON.parse(bad.content[0].text).detail, refused.detail);
@@ -176,7 +177,17 @@ test("the mounted free GET and MCP tool recover through the one upstream and the
   }
 
   const descriptor = await http(m.port, "/mcp");
-  assert.equal(descriptor.body.tools.find(({ name }) => name === "commons.diagnose").charged, false);
+  const listed = descriptor.body.freeTools.find(({ name }) => name === "commons.diagnose");
+  assert.equal(listed.charged, false);
+  assert.equal(listed.route, "/commons/diagnose");
+  const catalog = await http(m.port, "/api/actions");
+  assert.ok(catalog.body.freeRecipes.some((recipe) => recipe.route === "/commons/diagnose" && !recipe.charged));
+  const { stdout } = await promisify(execFile)(process.execPath, ["server.js"], {
+    cwd: new URL(".", import.meta.url), env: { ...m.env, X402_ROUTE_BINDING_INSPECT: "1" },
+  });
+  const report = JSON.parse(stdout.split("\n").find((line) => line.startsWith('{"ok":')));
+  assert.equal(report.ok, true);
+  assert.ok(report.routes.some(({ path }) => path === "/commons/diagnose"));
 
   const api = await http(m.port, "/openapi.json");
   assert.equal(api.body.paths[preflight].get.parameters.some((p) => p.name === "url" && p.required), true);

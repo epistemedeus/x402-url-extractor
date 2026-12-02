@@ -12,6 +12,7 @@
  * because those surfaces would advertise a distinct x402+MPP buyable action.
  */
 
+import { COMMONS_DIAGNOSE_PATH, COMMONS_DIAGNOSE_TOOL } from "./commons-diagnose.mjs";
 import { renderCallerResultClientGuide } from "./caller-result-client-entry.mjs";
 import { renderFreePageCompareLlmsSection } from "./page-change-free-surface.mjs";
 import { renderSellerPreviewGuide } from "./seller-preview-guide.mjs";
@@ -55,6 +56,7 @@ function flatten(text) {
 
 export function mcpToolNameForRoute(route) {
   if (route === "/extract/batch") return "extract_batch";
+  if (route === COMMONS_DIAGNOSE_PATH) return COMMONS_DIAGNOSE_TOOL;
   const segment = String(route || "").split("/").filter(Boolean).at(-1);
   if (!segment) throw new Error(`cannot derive MCP tool name from ${route || "empty route"}`);
   return segment.replaceAll("-", "_");

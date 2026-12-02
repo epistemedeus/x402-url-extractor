@@ -1,5 +1,8 @@
 import { mountDeliveryJournalCoverage } from "./delivery-journal-coverage-http.mjs";
-import { COMMONS_DIAGNOSE_PATH, createCommonsDiagnose } from "./commons-diagnose.mjs";
+import {
+  COMMONS_DIAGNOSE_DESCRIPTION, COMMONS_DIAGNOSE_KINDS, COMMONS_DIAGNOSE_PATH,
+  COMMONS_DIAGNOSE_TOOL, createCommonsDiagnose,
+} from "./commons-diagnose.mjs";
 import {
   mountExtractionTrial, EXTRACTION_TRIAL_DISCOVERY, createExtractionTrialBudget, executeBoundedTrialRead,
   TRIAL_READ_MCP_TOOL, trialReadMcpAnnotations, trialReadMcpDescription, trialReadMcpInputSchema, trialReadMcpOutputSchema,
@@ -617,7 +620,7 @@ if (commonsDiagnose) {
     if (req.method !== "GET") return res.set("Allow", "GET").status(405).end();
     const { status, body } = await commonsDiagnose(req.query);
     return res.set("Cache-Control", "no-store").status(status)
-      .type(status === 200 ? "application/json" : "application/problem+json").json(body);
+      .type(status === 200 ? "application/json" : "application/problem+json").json({ ...body, charged: false });
   });
 }
 
@@ -1469,6 +1472,14 @@ const machineActionCatalog = () => ({
     };
   }),
   freeRecipes: [
+    ...(commonsDiagnose ? [{
+      name: COMMONS_DIAGNOSE_TOOL,
+      method: "GET",
+      route: COMMONS_DIAGNOSE_PATH,
+      url: `${PUBLIC_URL}${COMMONS_DIAGNOSE_PATH}`,
+      charged: false,
+      description: COMMONS_DIAGNOSE_DESCRIPTION,
+    }] : []),
     ...(isPageChangeHttpEnabled() ? [{
       name: "page_change",
       method: "POST",
@@ -1643,6 +1654,9 @@ let retainDeliveredReceipt = null;
 const mcpCatalogPublication = { state: "pending", projection: null };
 
 function mcpFreeToolDetail(name) {
+  if (name === COMMONS_DIAGNOSE_TOOL) {
+    return { name, method: "GET", route: COMMONS_DIAGNOSE_PATH, charged: false };
+  }
   if (name === "page_change") {
     return { name, method: "POST", route: PAGE_CHANGE_HTTP_PATH, charged: false };
   }
@@ -2284,6 +2298,29 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
       },
     },
   };
+  if (commonsDiagnose) {
+    document.paths[COMMONS_DIAGNOSE_PATH] = {
+      get: {
+        operationId: "diagnoseCommonsEndpoint",
+        tags: ["Agent Operations"],
+        summary: COMMONS_DIAGNOSE_DESCRIPTION,
+        parameters: [
+          { name: "url", in: "query", required: true, schema: { type: "string", format: "uri" } },
+          { name: "kind", in: "query", schema: { type: "string", enum: COMMONS_DIAGNOSE_KINDS } },
+        ],
+        responses: {
+          "200": {
+            description: "Public response checks and related Commons records",
+            content: { "application/json": { schema: {
+              type: "object", properties: { charged: { const: false } }, additionalProperties: true,
+            } } },
+          },
+          "400": { description: "Supply an eligible public URL and diagnose kind" },
+          "502": { description: "The diagnosis could not be received" },
+        },
+      },
+    };
+  }
   const freeOperationMetadata = {
     "/v0/cards.json": { operationId: "listPlatformHealthCards", tags: ["Settlement Radar"] },
     "/v0/commerce-demand.json": { operationId: "getCommerceDemand", tags: ["Settlement Radar"] },
@@ -4615,17 +4652,17 @@ import("./mcp-server.mjs")
   .then(({ mountMcp, mcpCallArguments }) => {
     const mcpTools = [
         ...(commonsDiagnose ? [{
-          name: "commons.diagnose",
+          name: COMMONS_DIAGNOSE_TOOL,
           free: true,
           method: "GET",
           route: COMMONS_DIAGNOSE_PATH,
           price: "$0",
-          description: "Check the public response of an x402, MPP, MCP or A2A endpoint for free and get the matching fixes.",
-          inputSchema: { url: z.string(), kind: z.enum(["auto", "x402", "mpp", "mcp", "a2a"]).optional() },
+          description: COMMONS_DIAGNOSE_DESCRIPTION,
+          inputSchema: { url: z.string(), kind: z.enum(COMMONS_DIAGNOSE_KINDS).optional() },
           annotations: { readOnlyHint: true, openWorldHint: true },
           run: async (args) => {
             const { status, body } = await commonsDiagnose(args);
-            return status === 200 ? body : { ...body, ok: false, charged: false };
+            return { ...body, charged: false, ...(status !== 200 && { ok: false }) };
           },
           tags: ["commons", "diagnose", "free"],
         }] : []),
