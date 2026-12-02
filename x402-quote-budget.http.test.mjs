@@ -533,7 +533,12 @@ test("seller audit CORS exposes paid response headers and handles unpaid OPTIONS
 
   const malformed = await request(base, route, credentials);
   assert.equal(malformed.status, 402);
+  const conflicting = await request(base, route, { ...credentials, authorization: "Payment fixture-invalid" });
+  assert.equal(conflicting.status, 402);
+  assert.match(conflicting.headers["www-authenticate"], /^Payment /);
+  assert.equal(JSON.parse(conflicting.body).code, "unsupported_payment_header");
   assert.match(malformed.headers["content-type"], /^application\/problem\+json\b/);
+  assert.match(malformed.headers["www-authenticate"], /^Payment /);
   assert.equal(malformed.headers["access-control-expose-headers"], quote.headers["access-control-expose-headers"]);
   assert.equal(JSON.parse(malformed.body).code, "unsupported_payment_header");
   assert.equal(JSON.parse(malformed.body).charged, false);

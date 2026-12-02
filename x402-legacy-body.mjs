@@ -150,7 +150,7 @@ export class QuoteX402ResourceServer extends x402ResourceServer {
   }
 }
 
-function auditCredentialProblem(adapter) {
+export function auditCredentialProblem(adapter) {
   if (adapter.getMethod() !== "GET" || adapter.getPath().toLowerCase().replace(/\/+$/, "") !== "/commerce/seller-integrity-audit") return null;
   const signature = adapter.getHeader("payment-signature");
   if (signature === undefined) {

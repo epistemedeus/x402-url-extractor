@@ -123,6 +123,7 @@ export function createMppDualStack({
   realm = new URL(publicUrl).hostname,
   routes,
   secretKey,
+  requiresUnsignedChallenge = () => false,
   logger = console,
 } = {}) {
   const routeMap = normalizeRoutes(routes);
@@ -159,8 +160,9 @@ export function createMppDualStack({
     secretKey,
   });
 
-  async function authorize(input) {
-    const request = canonicalPublicRequest(input, publicUrl);
+  async function authorize(input, { unsigned = false } = {}) {
+    const canonical = canonicalPublicRequest(input, publicUrl);
+    const request = unsigned ? new Request(canonical, { headers: {} }) : canonical;
     const route = routeMap.get(routeKey(request));
     if (!route) return { kind: "not_protected" };
     if (hasX402Credential(request.headers)) return { kind: "x402" };
@@ -189,9 +191,10 @@ export function createMppDualStack({
   }
 
   async function middleware(req, res, next) {
-    const hasMppCredential = Boolean(paymentAuthorization(req.headers));
+    const unsigned = requiresUnsignedChallenge(req);
+    const hasMppCredential = !unsigned && Boolean(paymentAuthorization(req.headers));
     try {
-      const result = await authorize(req);
+      const result = await authorize(req, { unsigned });
       if (result.kind === "not_protected" || result.kind === "x402") return next();
       if (result.kind === "challenge") {
         const challengeHeader = result.challenge.headers.get("WWW-Authenticate");

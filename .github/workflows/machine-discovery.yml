@@ -17,6 +17,7 @@ on:
       - gateway-cors.mjs
       - gateway-cors.test.mjs
       - payment-quote-envelope.mjs
+      - mpp-dual-stack.mjs
       - circle-gateway-route.mjs
       - bazaar-contract-audit.mjs
       - bazaar-contract-audit.test.mjs

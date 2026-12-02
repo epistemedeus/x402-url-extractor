@@ -314,7 +314,7 @@ import {
   acquisitionIndexSkill,
   mountMachineAcquisition,
 } from "./machine-acquisition.mjs";
-import { LegacyBodyX402HTTPResourceServer, QuoteX402ResourceServer } from "./x402-legacy-body.mjs";
+import { auditCredentialProblem, LegacyBodyX402HTTPResourceServer, QuoteX402ResourceServer } from "./x402-legacy-body.mjs";
 import {
   VIBES_DISCOVERABILITY_PATH,
   VIBES_DISCOVERABILITY_SLUG,
@@ -1304,6 +1304,11 @@ const mppDualStack = createMppDualStack({
       path: PAYMENT_OFFER_PREFLIGHT_PATH,
     },
   ],
+  requiresUnsignedChallenge: req => Boolean(auditCredentialProblem({
+    getMethod: () => req.method,
+    getPath: () => req.path,
+    getHeader: name => req.get(name),
+  })),
   secretKey: process.env.MPP_SECRET_KEY,
 });
 
