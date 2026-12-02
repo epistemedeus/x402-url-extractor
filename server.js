@@ -327,7 +327,8 @@ import {
   x402JobsVerification,
 } from "./directory-verification.mjs";
 import { renderGatewayLanding, wantsGatewayHtml } from "./gateway-landing.mjs";
-import { browserAgentCorsMiddleware } from "./gateway-cors.mjs";
+import { createBrowserAgentCorsMiddleware, declarePaidBrowserCors } from "./gateway-cors.mjs";
+import { capPaymentQuoteEnvelope } from "./payment-quote-envelope.mjs";
 import { bindDeclaredHttpRoute, decorateMcpTool, listMcpToolMetadata } from "./mcp-tool-metadata.mjs";
 import { BUYER_POLICY_REFERENCE } from "./buyer-policy-reference.mjs";
 import {
@@ -586,7 +587,9 @@ if (!VIBES_CODED_ENABLED) {
     return res.status(result.status).json(result.body);
   });
 }
-app.use(browserAgentCorsMiddleware);
+let browserPaidMethods;
+app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
+app.use(capPaymentQuoteEnvelope);
 const jsonParser = express.json({
   limit: ORDINARY_HTTP_JSON_MAX_BYTES,
   type: ["application/json", "application/*+json"],
@@ -1196,6 +1199,7 @@ const circleGateway = buildCircleGatewayRoute({
   description: RESOURCES[13].description,
   resourceMetadata: bazaarResourceMetadataFor("/commerce/payment-offer-preflight"),
   extensions: circleGatewayDiscoveryExtensions,
+  offerReceipt: commerceTrust.resourceServerExtension,
 });
 const CIRCLE_GATEWAY_RESOURCE = {
   ...circleGateway.resource,
@@ -1883,7 +1887,7 @@ app.get("/alerts", (_req, res) => {
   return res.type("html").send(renderAlertPilot());
 });
 
-const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
+const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } = {}) => {
   const document = {
     openapi: "3.1.0",
     info: {
@@ -2355,13 +2359,15 @@ const buildOpenApiDocument = ({ profile = "agentcash" } = {}) => {
       description: "Optional, free result feedback. Use only if the paid result includes its caller-result feedback header. Skipping feedback does not affect the result.",
     };
   }
+  const corsMethods = declarePaidBrowserCors(document);
+  receiveBrowserMethods?.(corsMethods);
   validateOpenApiOperationIds(document);
   return compactPageChangeOpenApi(document);
 };
 
 // Fail startup before the listener opens when any public OpenAPI operation
 // lacks one unique stable operation ID.
-buildOpenApiDocument({ profile: "agentcash" });
+buildOpenApiDocument({ profile: "agentcash", receiveBrowserMethods: methods => { browserPaidMethods = methods; } });
 
 app.get(["/favicon.ico", "/favicon.svg"], (req, res) => {
   const filename = req.path.endsWith(".svg") ? "favicon.svg" : "favicon.ico";

@@ -14,6 +14,12 @@ on:
       - machine-surface-parity.mjs
       - machine-surface-parity.http.test.mjs
       - discovery-probe-gate.http.test.mjs
+      - gateway-cors.mjs
+      - gateway-cors.test.mjs
+      - payment-quote-envelope.mjs
+      - circle-gateway-route.mjs
+      - bazaar-contract-audit.mjs
+      - bazaar-contract-audit.test.mjs
       - x402-legacy-body.mjs
       - x402-legacy-body.test.mjs
       - seller-integrity-audit.mjs
@@ -42,4 +48,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/quote-python"
           "$RUNNER_TEMP/quote-python/bin/python" -m pip install aiohttp==3.14.5
           echo "AIOHTTP_QUOTE_PYTHON=$RUNNER_TEMP/quote-python/bin/python" >> "$GITHUB_ENV"
-      - run: node --test discovery-probe-gate.http.test.mjs x402-legacy-body.test.mjs seller-integrity-audit.test.mjs test/http1-header-block.test.mjs x402-quote-budget.http.test.mjs a2a-storefront.test.mjs machine-surface-parity.http.test.mjs gateway-landing.test.mjs startup-smoke.test.mjs
+      - run: node --test discovery-probe-gate.http.test.mjs x402-legacy-body.test.mjs seller-integrity-audit.test.mjs test/http1-header-block.test.mjs x402-quote-budget.http.test.mjs gateway-cors.test.mjs circle-gateway-route.test.mjs bazaar-contract-audit.test.mjs a2a-storefront.test.mjs machine-surface-parity.http.test.mjs gateway-landing.test.mjs startup-smoke.test.mjs

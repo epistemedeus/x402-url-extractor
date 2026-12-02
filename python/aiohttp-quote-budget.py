@@ -19,9 +19,12 @@ async def main(base, routes):
 
     responses = []
     host = os.environ.get("AIOHTTP_QUOTE_HOST")
+    origin = os.environ.get("AIOHTTP_QUOTE_ORIGIN")
     headers = {"accept-encoding": "identity", "connection": "close"}
     if host:
         headers.update({"host": host, "x-forwarded-proto": "https"})
+    if origin:
+        headers["origin"] = origin
     async with aiohttp.ClientSession() as client:
         for case in routes:
             request = {"route": case} if case.startswith("/") else json.loads(case)
@@ -32,7 +35,8 @@ async def main(base, routes):
                 raise ValueError("expected an absolute request path")
             url = URL(base + route, encoded=True)
             try:
-                async with client.request(method, url, headers=headers, json=body, allow_redirects=False) as response:
+                request_headers = {**headers, **request.get("headers", {})}
+                async with client.request(method, url, headers=request_headers, json=body, allow_redirects=False) as response:
                     quote_fields = [(name, value) for name, value in response.raw_headers
                                     if name.lower() == b"payment-required"]
                     if response.status != 402:

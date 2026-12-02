@@ -3,7 +3,6 @@ import { PaymentPayloadV2Schema, PaymentRequiredV2Schema } from "@x402/core/sche
 import { x402HTTPResourceServer, x402ResourceServer } from "@x402/core/server";
 import { isDeepStrictEqual } from "node:util";
 import { getDiscoveryQuoteOutput } from "./discovery-contract.mjs";
-import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 const UNPAID_ERROR = "Payment required";
 
@@ -191,19 +190,7 @@ export class LegacyBodyX402HTTPResourceServer extends x402HTTPResourceServer {
         body: { type: "about:blank", title: "Payment Required", status: 402, ...issue, error: issue.detail, charged: false },
       } };
     }
-    if (context.paymentHeader) {
-      // A refused preflight retry can carry a fresh quote. Keep its error and
-      // terms intact while applying the same wire projection as the first 402.
-      const path = context.adapter.getPath().toLowerCase().replace(/\/+$/, "");
-      if (response.status !== 402 || path !== PAYMENT_OFFER_PREFLIGHT_PATH) return result;
-      const decoded = decodePaymentRequired(response.headers["PAYMENT-REQUIRED"]);
-      if (!decoded) return result;
-      const quote = projectBazaarQuote(decoded);
-      if (quote === decoded) return result;
-      return { ...result, response: {
-        ...response, headers: { ...response.headers, "PAYMENT-REQUIRED": encodePaymentRequiredHeader(quote) },
-      } };
-    }
+    if (context.paymentHeader) return result;
     return { ...result, response: mirrorLegacyX402Body(result.response) };
   }
 }
