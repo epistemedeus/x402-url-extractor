@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { decodePaymentSignatureHeader } from "@x402/core/http";
+import { Credential } from "mppx";
 import { checkoutOrder, reviewOrder } from "./checkout.mjs";
 import { publicHistoricalClient } from "../transaction-receipt.mjs";
 
@@ -100,11 +102,26 @@ export function mountOrderPayments(app, { merchant, network, facilitator, trust,
     if (network !== "eip155:8453" || !token || token.length < 32 || !env.MPP_SECRET_KEY) return res.sendStatus(404);
     const headers = new Headers();
     for (const name of forwarded) if (req.get(name)) headers.set(name, req.get(name));
-    if (headers.has("authorization") && headers.has("payment-signature")) return res.sendStatus(400);
     const request = new Request(new URL(req.originalUrl, paymentOrigin), { headers });
+    const authorization = req.get("authorization");
+    const signature = req.get("payment-signature");
+    const submittedEinCredential = site === "ein" && (authorization !== undefined || signature !== undefined);
+    const invalidCredential = () => res.status(400).json({ error: "invalid_payment_credential" });
+    if (submittedEinCredential) {
+      if (authorization !== undefined && signature !== undefined) return invalidCredential();
+      try {
+        if (signature !== undefined) decodePaymentSignatureHeader(signature);
+        else Credential.fromRequest(request);
+      } catch {
+        return invalidCredential();
+      }
+    } else if (headers.has("authorization") && headers.has("payment-signature")) {
+      return res.sendStatus(400);
+    }
     try {
       const response = await checkoutOrder({ request, merchant, facilitator, trust, secretKey: env.MPP_SECRET_KEY, client,
         owner: siteOrder(site, id, token, fetchImpl) });
+      if (submittedEinCredential && response.status === 402) return invalidCredential();
       for (const name of ["payment-required", "www-authenticate", "content-type", "payment-response", "payment-receipt", "order-original-receipt"])
         if (response.headers.has(name)) res.set(name, response.headers.get(name));
       return res.status(response.status).send(await response.text());
