@@ -12,7 +12,7 @@ import Ajv from "ajv";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { x402Client } from "@x402/core/client";
-import { encodePaymentRequiredHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { x402ResourceServer } from "@x402/core/server";
 import { extractDiscoveryInfo } from "@x402/extensions/bazaar";
 import { createOfferReceiptExtension } from "@x402/extensions/offer-receipt";
@@ -27,9 +27,12 @@ import { CDP_RESOURCE_DESCRIPTION_MAX_CODE_POINTS } from "./x402-resource-compat
 import { validatePaymentRequiredHeader } from "./bazaar-contract-audit.mjs";
 import { SELLER_INTEGRITY_AUDIT_EXAMPLE, sellerIntegrityAuditOutputSchema } from "./seller-integrity-audit.mjs";
 import { mirrorLegacyX402Body } from "./x402-legacy-body.mjs";
+import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
 import { activeNoHumansClaimProof } from "./nohumans-claim-proof.mjs";
 import { walletPolicyConformance } from "./wallet-policy-conformance.mjs";
 import { statefulWalletPolicyConformance } from "./stateful-wallet-policy-conformance.mjs";
+
+import { unsignedFacilitator } from "./test/fixtures/unsigned-facilitator.mjs";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT_MISSING_FROM_LLMS = [
@@ -221,10 +224,12 @@ test("a free seller preview never describes an alternate method or non-HTTPS ori
 test("live free surfaces keep canonical paid routes and kill Circle as a 23rd action", { timeout: 60_000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "samedaydesk-surface-parity-"));
   const port = await unusedPort();
-  const child = spawn(process.execPath, ["server.js"], {
+  const facilitator = await unsignedFacilitator(t);
+  const child = spawn(process.execPath, ["--import", "./test/independent-recovery-preload.mjs", "server.js"], {
     cwd,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      ...facilitator,
       PORT: String(port),
       COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
@@ -332,14 +337,24 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   assert.deepEqual(callerTerms.accepts, sellerIntegrityTerms.accepts);
   assert.deepEqual(callerTerms.extensions.bazaar.info.input.queryParams, queryExample);
 
-  // Run explicitly with a Python environment containing aiohttp 3.14.5.
+  const routes = [EXTRACT_CONTROL, SELLER_INTEGRITY_ROUTE, COMPLETE_AUDIT];
+  const raw = await Promise.all(routes.map(async (route, index) => {
+    const { value, ...headers } = summarizeQuoteHeaders(await receiveHeaderBlock(base, route));
+    assert.equal(headers.status, 402, route);
+    assert.equal(headers.lineBytes, [extractBytes, bareAudit.bytes, completeAudit.bytes][index], route);
+    assert.ok(headers.headerBlockBytes < 8192, `Full HTTP/1 header block at ${route}`);
+    assert.equal(decodePaymentRequiredHeader(value).resource.url, base + route);
+    return headers;
+  }));
+  t.diagnostic(`Unsigned full HTTP/1 header blocks: ${JSON.stringify(raw)}`);
+  // Normal protocol CI configures Python with aiohttp 3.14.5.
   if (process.env.AIOHTTP_QUOTE_PYTHON) {
     const { stdout } = await promisify(execFile)(process.env.AIOHTTP_QUOTE_PYTHON, [
       "python/aiohttp-quote-budget.py", base, EXTRACT_CONTROL, SELLER_INTEGRITY_ROUTE, COMPLETE_AUDIT,
     ], { cwd, timeout: 15_000 });
     const measured = JSON.parse(stdout);
     t.diagnostic(`Python ${measured.python}, aiohttp ${measured.aiohttp}: ${JSON.stringify(measured.responses)}`);
-    assert.deepEqual(measured.responses, [extractBytes, bareAudit.bytes, completeAudit.bytes].map((lineBytes) => ({ status: 402, lineBytes })));
+    assert.deepEqual(measured.responses, raw);
   }
 
   const humanBefore = await (await fetch(base + "/", { headers: { Accept: "text/html" } })).text();
@@ -355,6 +370,8 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     readJson(base, "/mcp"),
     readJson(base, "/v0/commerce-demand.json?days=90"),
   ]);
+
+  assert.deepEqual(agentCard.provider, { organization: "SameDayDesk", url: "https://samedaydesk.com" });
 
   // Catalog consumers map OpenAPI summary to the short name, not the detail.
   {

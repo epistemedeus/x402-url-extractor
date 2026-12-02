@@ -6,14 +6,18 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { unsignedFacilitator } from "./test/fixtures/unsigned-facilitator.mjs";
+
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 
-test("production entry reaches the listening state without a startup exception", async () => {
+test("production entry reaches the listening state without a startup exception", async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "samedaydesk-startup-smoke-"));
-  const child = spawn(process.execPath, ["server.js"], {
+  const facilitator = await unsignedFacilitator(t);
+  const child = spawn(process.execPath, ["--import", "./test/independent-recovery-preload.mjs", "server.js"], {
     cwd,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      ...facilitator,
       PORT: "0",
       COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",

@@ -23,6 +23,7 @@ test("agent card exposes aggregate and route-discovery skills over A2A HTTP+JSON
   assert.equal(card.supportedInterfaces[0].url, "https://agents.example/a2a");
   assert.equal(card.supportedInterfaces[0].protocolBinding, "HTTP+JSON");
   assert.equal(card.supportedInterfaces[0].protocolVersion, "1.0");
+  assert.deepEqual(card.provider, { organization: "SameDayDesk", url: "https://samedaydesk.com" });
   assert.equal(card.version, "1.12.2");
   assert.equal(card.skills.length, 3);
   assert.equal(card.skills[0].id, "discover-x402-paid-actions");
