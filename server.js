@@ -4591,9 +4591,15 @@ app.use((req, res, next) => {
   if (req.method === "OPTIONS" && allowed?.length) return next();
   res.set("Cache-Control", "no-store");
   if (allowed?.length && !allowed.includes(req.method)) {
-    return res.set("Allow", allowed.join(", ")).status(405).json({
-      error: "method_not_allowed", next: "/.well-known/x402", charged: false,
-    });
+    const body = { error: "method_not_allowed", next: "/.well-known/x402", charged: false };
+    res.set("Allow", allowed.join(", ")).status(405);
+    if (req.path.toLowerCase().replace(/\/+$/, "") === SELLER_INTEGRITY_AUDIT_ROUTE) {
+      return res.type("application/problem+json").json({
+        type: "about:blank", title: "Method Not Allowed", status: 405,
+        detail: "Use GET with the origin and route of the seller to audit.", ...body,
+      });
+    }
+    return res.json(body);
   }
   return res.status(404).json({ error: "not_found", next: "/.well-known/x402", charged: false });
 });

@@ -37,7 +37,7 @@ const target = `${publicOrigin}/extract?url=https%3A%2F%2Fexample.com`;
 const resource = (route, query) => `${route}?${new URLSearchParams(query)}`;
 const complete = [
   ["extract", resource(extract, { url: "https://example.com" })],
-  ["audit bare", audit],
+  ["audit required inputs", resource(audit, { origin: publicOrigin, route: preflight })],
   ["audit", resource(audit, { origin: publicOrigin, route: preflight, requiredPaths: "decision,offers" })],
   ["search", resource(search, { query: searchQuery, requiredPaths: "data.sourceRepository", limit: 5 }), ["decision", "qualified"]],
   ["surface", resource(surface, { origin: publicOrigin, surfaceMode: "both", mcpPath: "/mcp", openApiPath: "/openapi.json" }), ["decision", "mcp", "openapi"]],
@@ -301,11 +301,6 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
     if (pythonResult) assert.deepEqual(pythonResult, wire);
     assert.ok(quoteLine <= quoteBudget, `quote line is ${quoteLine} bytes`);
     assert.ok(aggregate <= retryBudget, `retry head is ${aggregate} bytes`);
-    if (route === audit) {
-      assert.equal(response8192.status, 400);
-      assert.equal(verified.length, before);
-      return;
-    }
     assert.equal(response8192.status, 402);
     assert.equal(verified.length, before + 1);
     assert.deepEqual(verified.at(-1).paymentPayload, payment);

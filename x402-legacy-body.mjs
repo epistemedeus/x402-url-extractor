@@ -107,6 +107,12 @@ function projectBazaarQuote(quote) {
   return projected;
 }
 
+function projectUnpaidQuoteHeaders(headers, decoded) {
+  if (decoded?.error !== UNPAID_ERROR) return headers;
+  const quote = projectBazaarQuote(decoded);
+  return quote === decoded ? headers : { ...headers, "PAYMENT-REQUIRED": encodePaymentRequiredHeader(quote) };
+}
+
 // Scope the legacy projection to the SDK's own unpaid response. Core 2.16
 // used an empty body and 2.29 adds a single error field to the placeholder.
 // Registry clients need the full body projection; the v2 header stays authoritative.
@@ -122,10 +128,9 @@ export function mirrorLegacyX402Body(response) {
   const compatible = legacyPaymentRequired(decoded);
   // Keep the full declaration in the legacy body. Clients echo the header's
   // Bazaar extension in PAYMENT-SIGNATURE, so this also bounds the retry.
-  const quote = projectBazaarQuote(decoded);
   return {
     ...response,
-    headers: quote === decoded ? headers : { ...headers, "PAYMENT-REQUIRED": encodePaymentRequiredHeader(quote) },
+    headers: projectUnpaidQuoteHeaders(headers, decoded),
     body: compatible,
   };
 }
@@ -176,12 +181,15 @@ export class LegacyBodyX402HTTPResourceServer extends x402HTTPResourceServer {
     if (result.type !== "payment-error") return result;
     const response = result.response;
     const issue = response.status === 402 && auditCredentialProblem(context.adapter);
-    if (issue) return { ...result, response: {
-      ...response,
-      isHtml: false,
-      headers: { ...response.headers, "Content-Type": "application/problem+json" },
-      body: { type: "about:blank", title: "Payment Required", status: 402, ...issue, error: issue.detail, charged: false },
-    } };
+    if (issue) {
+      const decoded = decodePaymentRequired(response.headers["PAYMENT-REQUIRED"]);
+      return { ...result, response: {
+        ...response,
+        isHtml: false,
+        headers: { ...projectUnpaidQuoteHeaders(response.headers, decoded), "Content-Type": "application/problem+json" },
+        body: { type: "about:blank", title: "Payment Required", status: 402, ...issue, error: issue.detail, charged: false },
+      } };
+    }
     if (context.paymentHeader) return result;
     return { ...result, response: mirrorLegacyX402Body(result.response) };
   }
