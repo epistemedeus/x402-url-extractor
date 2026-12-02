@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { validateHeaderName, validateHeaderValue } from "node:http";
 import { createConnection } from "node:net";
 
 const endOfHead = Buffer.from("\r\n\r\n");
@@ -20,7 +21,7 @@ export function summarizeQuoteHeaders(block) {
   };
 }
 
-export function receiveHeaderBlock(base, route, forwardedHost) {
+export function receiveHeaderBlock(base, route, forwardedHost, headers = {}) {
   const url = new URL(route, base);
   assert.equal(url.origin, base);
   assert.equal(url.hostname, "127.0.0.1");
@@ -28,6 +29,11 @@ export function receiveHeaderBlock(base, route, forwardedHost) {
   if (forwardedHost) assert.match(forwardedHost, /^[a-z0-9.-]+$/);
   const host = forwardedHost || url.host;
   const forwarded = forwardedHost ? "X-Forwarded-Proto: https\r\n" : "";
+  const extra = Object.entries(headers).map(([name, value]) => {
+    validateHeaderName(name);
+    validateHeaderValue(name, value);
+    return `${name}: ${value}\r\n`;
+  }).join("");
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: url.hostname, port: Number(url.port) });
     let buffer = Buffer.alloc(0);
@@ -36,7 +42,7 @@ export function receiveHeaderBlock(base, route, forwardedHost) {
     socket.on("error", reject);
     socket.on("end", () => reject(new Error("Incomplete HTTP header block")));
     socket.on("connect", () => socket.write(
-      `GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${host}\r\n${forwarded}Accept-Encoding: identity\r\nConnection: close\r\n\r\n`,
+      `GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${host}\r\n${forwarded}${extra}Accept-Encoding: identity\r\nConnection: close\r\n\r\n`,
     ));
     socket.on("data", bytes => {
       buffer = Buffer.concat([buffer, bytes]);

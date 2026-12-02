@@ -44,7 +44,8 @@ const SNAPSHOT_MISSING_FROM_LLMS = [
 ];
 const CIRCLE_ROUTE = "/gateway/commerce/payment-offer-preflight";
 const SELLER_INTEGRITY_ROUTE = "/commerce/seller-integrity-audit";
-const COMPLETE_AUDIT = `${SELLER_INTEGRITY_ROUTE}?origin=https%3A%2F%2Fagents.samedaydesk.com&route=%2Fcommerce%2Fpayment-offer-preflight&requiredPaths=decision%2Coffers`;
+const REQUIRED_AUDIT = `${SELLER_INTEGRITY_ROUTE}?origin=https%3A%2F%2Fagents.samedaydesk.com&route=%2Fcommerce%2Fpayment-offer-preflight`;
+const COMPLETE_AUDIT = `${REQUIRED_AUDIT}&requiredPaths=decision%2Coffers`;
 const EXTRACT_CONTROL = "/extract?url=https%3A%2F%2Fexample.com";
 const PAYMENT_REQUIRED_LINE_BUDGET = 7500; // Includes framing, 690 bytes below aiohttp's 8190-byte default.
 
@@ -309,9 +310,9 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   const challenge = JSON.parse(Buffer.from(encodedChallenge, "base64").toString("utf8"));
   assert.equal(challenge.extensions?.["builder-code"]?.info?.a, "bc_samedaydesk_test");
   assert.equal(challenge.extensions?.["builder-code"]?.schema?.additionalProperties, false);
-  const bareAudit = await checkAuditQuote(base, SELLER_INTEGRITY_ROUTE, t);
+  const requiredAudit = await checkAuditQuote(base, REQUIRED_AUDIT, t);
   const completeAudit = await checkAuditQuote(base, COMPLETE_AUDIT, t);
-  const { quote: sellerIntegrityTerms, legacy: legacyChallenge } = bareAudit;
+  const { quote: sellerIntegrityTerms, legacy: legacyChallenge } = requiredAudit;
   assert.deepEqual(completeAudit.quote.extensions, sellerIntegrityTerms.extensions);
   assert.deepEqual(sellerIntegrityTerms.extensions["builder-code"], challenge.extensions["builder-code"]);
   assert.deepEqual(sellerIntegrityTerms.extensions["payment-identifier"], challenge.extensions["payment-identifier"]);
@@ -337,11 +338,11 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   assert.deepEqual(callerTerms.accepts, sellerIntegrityTerms.accepts);
   assert.deepEqual(callerTerms.extensions.bazaar.info.input.queryParams, queryExample);
 
-  const routes = [EXTRACT_CONTROL, SELLER_INTEGRITY_ROUTE, COMPLETE_AUDIT];
+  const routes = [EXTRACT_CONTROL, REQUIRED_AUDIT, COMPLETE_AUDIT];
   const raw = await Promise.all(routes.map(async (route, index) => {
     const { value, ...headers } = summarizeQuoteHeaders(await receiveHeaderBlock(base, route));
     assert.equal(headers.status, 402, route);
-    assert.equal(headers.lineBytes, [extractBytes, bareAudit.bytes, completeAudit.bytes][index], route);
+    assert.equal(headers.lineBytes, [extractBytes, requiredAudit.bytes, completeAudit.bytes][index], route);
     assert.ok(headers.headerBlockBytes < 8192, `Full HTTP/1 header block at ${route}`);
     assert.equal(decodePaymentRequiredHeader(value).resource.url, base + route);
     return headers;
@@ -350,7 +351,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   // Normal protocol CI configures Python with aiohttp 3.14.5.
   if (process.env.AIOHTTP_QUOTE_PYTHON) {
     const { stdout } = await promisify(execFile)(process.env.AIOHTTP_QUOTE_PYTHON, [
-      "python/aiohttp-quote-budget.py", base, EXTRACT_CONTROL, SELLER_INTEGRITY_ROUTE, COMPLETE_AUDIT,
+      "python/aiohttp-quote-budget.py", base, EXTRACT_CONTROL, REQUIRED_AUDIT, COMPLETE_AUDIT,
     ], { cwd, timeout: 15_000 });
     const measured = JSON.parse(stdout);
     t.diagnostic(`Python ${measured.python}, aiohttp ${measured.aiohttp}: ${JSON.stringify(measured.responses)}`);

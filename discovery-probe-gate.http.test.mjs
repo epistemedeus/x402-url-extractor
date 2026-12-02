@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,11 +7,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
+import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const ADDRESS = `0x${"1".repeat(40)}`;
 const HASH = `0x${"2".repeat(64)}`;
 const SOLANA_SIGNATURE = "GKYyX4foVCLRN4b8b7qBTXXf9iEAtrdqzez4U1rwgEhUt99cmyXwPQ4JhsEu4PFbWFNj3ZKZbxTVNwHJKK17ahc";
+const AUDIT = "/commerce/seller-integrity-audit";
+const SCOPED_HEADER_BUDGET_BYTES = 6500;
+const REQUIRED_BEFORE_OFFER = new Set(["/extract", "/read", "/enrich", AUDIT]);
 
 const ROUTES = [
   { path: "/extract", invalid: "?url=not-a-url", valid: "?url=https%3A%2F%2Fexample.com" },
@@ -105,17 +111,20 @@ async function startFakeFacilitator() {
 
 async function startMerchant({ dataDir, facilitatorUrl }) {
   const port = await unusedPort();
-  const child = spawn(process.execPath, ["server.js"], {
+  const child = spawn(process.execPath, ["--import", "./test/independent-recovery-preload.mjs", "server.js"], {
     cwd,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      HOME: dataDir,
       PORT: String(port),
       COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
       FACILITATOR: "xpay",
       FACILITATOR_URL: facilitatorUrl,
+      RECOVERY_FIXTURE_URL: facilitatorUrl,
       MPP_SECRET_KEY: "test-secret-key-test-secret-key-32",
       PUBLIC_URL: "https://agents.samedaydesk.com",
+      EXTRACT_BATCH_ENABLED: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -169,7 +178,7 @@ function duplicateFirstScalar(valid, parameters) {
   return `?${query.toString()}`;
 }
 
-test("all paid GET routes expose bare terms without letting malformed paid requests reach a rail", { timeout: 120_000 }, async (t) => {
+test("required inputs precede offers and malformed requests never reach a rail", { timeout: 120_000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "samedaydesk-discovery-probe-"));
   const facilitator = await startFakeFacilitator();
   let merchant;
@@ -183,13 +192,25 @@ test("all paid GET routes expose bare terms without letting malformed paid reque
   assert.equal(ROUTES.length, 21);
   const openapi = await fetch(`${merchant.base}/openapi.json`).then((response) => response.json());
   for (const route of ROUTES) {
-    const bare = await expectStatus(merchant.base, route.path, 402);
-    assert.ok(bare.response.headers.get("payment-required"), `${route.path} omitted x402 terms`);
-    assert.match(bare.response.headers.get("www-authenticate") || "", /^Payment /, `${route.path} omitted MPP terms`);
+    if (REQUIRED_BEFORE_OFFER.has(route.path)) {
+      const bare = await expectStatus(merchant.base, route.path, 400);
+      assert.equal(JSON.parse(bare.body).charged, false);
+      assert.equal(bare.response.headers.get("payment-required"), null);
+      assert.equal(bare.response.headers.get("www-authenticate"), null);
+      if (route.path === AUDIT) assert.match(JSON.parse(bare.body).error, /origin and route/);
+      const head = await expectStatus(merchant.base, route.path, 400, { method: "HEAD" });
+      assert.equal(head.response.headers.get("payment-required"), null);
+    } else {
+      const bare = await expectStatus(merchant.base, route.path, 402);
+      assert.ok(bare.response.headers.get("payment-required"), `${route.path} omitted x402 terms`);
+      assert.match(bare.response.headers.get("www-authenticate") || "", /^Payment /, `${route.path} omitted MPP terms`);
+    }
 
     const invalid = await expectStatus(merchant.base, `${route.path}${route.invalid}`, 400);
     assert.equal(JSON.parse(invalid.body).charged, false, `${route.path} invalid input lacked uncharged evidence`);
-    await expectStatus(merchant.base, `${route.path}${route.valid}`, 402);
+    const complete = await expectStatus(merchant.base, `${route.path}${route.valid}`, 402);
+    assert.equal(decodePaymentRequiredHeader(complete.response.headers.get("payment-required")).x402Version, 2);
+    assert.match(complete.response.headers.get("www-authenticate") || "", /^Payment /);
 
     for (const headers of [
       { "payment-signature": "opaque-x402-credential" },
@@ -205,6 +226,73 @@ test("all paid GET routes expose bare terms without letting malformed paid reque
     const duplicateResponse = await expectStatus(merchant.base, `${route.path}${duplicate}`, 400);
     assert.equal(JSON.parse(duplicateResponse.body).charged, false, `${route.path} duplicate scalar lacked uncharged evidence`);
   }
+
+  const audit = ROUTES.find(({ path }) => path === AUDIT);
+  const quoteRoutes = ROUTES.filter(({ path }) => REQUIRED_BEFORE_OFFER.has(path)).map(({ path, valid }) => path + valid);
+  const raw = await Promise.all(quoteRoutes.map(async route => {
+    const { value, ...wire } = summarizeQuoteHeaders(await receiveHeaderBlock(merchant.base, route));
+    assert.equal(decodePaymentRequiredHeader(value).x402Version, 2);
+    assert.equal(wire.status, 402);
+    assert.ok(wire.headerBlockBytes < SCOPED_HEADER_BUDGET_BYTES, `${route} header block ${wire.headerBlockBytes}B`);
+    return wire;
+  }));
+  t.diagnostic(`Complete dual-rail HTTP/1 quotes: ${JSON.stringify(raw)}`);
+  if (process.env.AIOHTTP_QUOTE_PYTHON) {
+    const { stdout } = await promisify(execFile)(process.env.AIOHTTP_QUOTE_PYTHON,
+      ["python/aiohttp-quote-budget.py", merchant.base, ...quoteRoutes], { cwd, timeout: 15000 });
+    assert.deepEqual(JSON.parse(stdout).responses, raw);
+  }
+
+  for (const [headers, code] of [
+    [{ "payment-signature": "opaque-x402-credential" }, "invalid_payment_signature"],
+    [{ "payment-signature": encodePaymentSignatureHeader({ x402Version: 1 }) }, "unsupported_x402_version"],
+    [{ "x-payment": "opaque-legacy-credential" }, "unsupported_payment_header"],
+  ]) {
+    const { response, body } = await expectStatus(merchant.base, AUDIT + audit.valid, 402, { headers });
+    assert.match(response.headers.get("content-type"), /^application\/problem\+json\b/);
+    assert.equal(response.headers.get("payment-response"), null);
+    const problem = JSON.parse(body);
+    assert.equal(problem.type, "about:blank");
+    assert.equal(problem.status, 402);
+    assert.equal(problem.code, code);
+    assert.match(problem.detail, /PAYMENT-SIGNATURE/);
+    assert.equal(problem.charged, false);
+    const wire = summarizeQuoteHeaders(await receiveHeaderBlock(merchant.base, AUDIT + audit.valid, undefined, headers));
+    assert.equal(wire.status, 402);
+    assert.equal(wire.value, response.headers.get("payment-required"));
+    assert.equal(decodePaymentRequiredHeader(wire.value).x402Version, 2);
+    assert.ok(wire.headerBlockBytes < SCOPED_HEADER_BUDGET_BYTES, `${code} header block ${wire.headerBlockBytes}B`);
+    t.diagnostic(`${code} complete header block: ${wire.headerBlockBytes}B`);
+  }
+  const corrected = await expectStatus(merchant.base, AUDIT + audit.valid, 402);
+  assert.equal(JSON.parse(corrected.body).x402Version, 2);
+  assert.match(corrected.response.headers.get("www-authenticate"), /^Payment /);
+
+  for (const [route, method, allow] of [[AUDIT, "POST", "GET"], ["/extract", "POST", "GET"], ["/extract/batch", "GET", "POST"]]) {
+    const { response, body } = await expectStatus(merchant.base, route, 405, { method });
+    assert.equal(response.headers.get("allow"), allow);
+    assert.equal(response.headers.get("payment-required"), null);
+    const common = { error: "method_not_allowed", next: "/.well-known/x402", charged: false };
+    if (route === AUDIT) {
+      assert.match(response.headers.get("content-type"), /^application\/problem\+json\b/);
+      assert.deepEqual(JSON.parse(body), {
+        type: "about:blank", title: "Method Not Allowed", status: 405,
+        detail: "Use GET with the origin and route of the seller to audit.", ...common,
+      });
+    } else assert.deepEqual(JSON.parse(body), common);
+  }
+  const unknown = await expectStatus(merchant.base, "/unlisted-agent-action", 404);
+  assert.deepEqual(JSON.parse(unknown.body), { error: "not_found", next: "/.well-known/x402", charged: false });
+  const malformedJson = { method: "POST", headers: { "content-type": "application/json" }, body: "{" };
+  const invalidMethod = await expectStatus(merchant.base, AUDIT, 405, malformedJson);
+  assert.equal(invalidMethod.response.headers.get("allow"), "GET");
+  assert.equal(JSON.parse(invalidMethod.body).next, "/.well-known/x402");
+  const invalidPath = await expectStatus(merchant.base, "/unlisted-agent-action", 404, malformedJson);
+  assert.equal(JSON.parse(invalidPath.body).next, "/.well-known/x402");
+  const invalidBatch = await expectStatus(merchant.base, "/extract/batch", 400, malformedJson);
+  assert.equal(JSON.parse(invalidBatch.body).error, "invalid_json");
+  const discovery = await expectStatus(merchant.base, "/.well-known/x402", 200);
+  assert.ok(JSON.parse(discovery.body).items.some(({ resource }) => new URL(resource.url).pathname === AUDIT));
 
   assert.deepEqual(facilitator.calls, [], `rejected requests reached facilitator: ${JSON.stringify(facilitator.calls)}`);
 });
