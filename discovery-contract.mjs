@@ -44,8 +44,8 @@ function declareQuoteOutput(example, fields) {
  */
 export function declareDiscoveryContract(config = {}) {
   const { output, outputSchema, routeKey, publishOutputExample = true, quoteOutputFields, ...rest } = config;
-  if (quoteOutputFields && (!routeKey?.startsWith("GET ") || !publishOutputExample)) {
-    throw new Error("Partial quote examples require a GET route with a full discovery example");
+  if (quoteOutputFields && (!routeKey || !publishOutputExample)) {
+    throw new Error("Partial quote examples require a route with a full discovery example");
   }
   let routeMethod;
   if (routeKey !== undefined) {
@@ -101,10 +101,9 @@ export function declareDiscoveryContract(config = {}) {
 }
 
 export function getDiscoveryQuoteOutput(resourceUrl, method) {
-  if (method !== "GET") return undefined;
   try {
     const path = decodeURI(new URL(resourceUrl).pathname).replace(/\/+/g, "/").replace(/\/$/, "").toLowerCase();
-    return quoteOutputs.get(`GET ${path}`);
+    return quoteOutputs.get(`${method} ${path}`);
   } catch {
     return undefined;
   }

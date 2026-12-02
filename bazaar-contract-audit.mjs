@@ -65,13 +65,16 @@ export function cdpBazaarEligibility(operation) {
   };
 }
 
-export function validatePaymentRequiredHeader(header) {
+export function validatePaymentRequiredHeader(header, body) {
   if (typeof header !== "string" || header.length < 8 || header.length > 1_000_000) {
     return { valid: false, errors: ["missing_or_oversized_payment_required"] };
   }
   try {
     const payload = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
-    const extension = payload?.extensions?.bazaar;
+    const extension = payload?.extensions?.bazaar ?? (
+      typeof payload?.resource?.url === "string" && body?.resource?.url === payload.resource.url
+        ? body?.extensions?.bazaar : undefined
+    );
     if (!extension || typeof extension !== "object") {
       return { valid: false, errors: ["bazaar_extension_missing"] };
     }
@@ -127,9 +130,16 @@ export async function auditBazaarContracts({ origin, fetchImpl = fetch } = {}) {
         redirect: "error",
         headers: { accept: "application/json", "user-agent": "SameDayDesk-Bazaar-Contract-Audit/1.0" },
       });
-      const validation = response?.status === 402
-        ? validatePaymentRequiredHeader(response.headers.get("payment-required") || response.headers.get("x-payment-required"))
-        : { valid: false, errors: [`expected_402_received_${response?.status}`] };
+      let validation = { valid: false, errors: [`expected_402_received_${response?.status}`] };
+      if (response?.status === 402) {
+        const header = response.headers.get("payment-required") || response.headers.get("x-payment-required");
+        validation = validatePaymentRequiredHeader(header);
+        if (validation.errors.includes("bazaar_extension_missing") &&
+          /^application\/(?:[a-z.+-]+\+)?json\b/i.test(response.headers.get("content-type") || "")) {
+          const body = await response.json();
+          validation = validatePaymentRequiredHeader(header, body);
+        }
+      }
       routes.push({ route, status: response?.status ?? null, ...validation });
     } catch {
       routes.push({ route, status: null, valid: false, errors: ["credential_free_probe_failed"] });

@@ -21,12 +21,14 @@ export function summarizeQuoteHeaders(block) {
   };
 }
 
-export function receiveHeaderBlock(base, route, forwardedHost, headers = {}) {
+export function receiveHeaderBlock(base, route, forwardedHost, headers = {}, { method = "GET", body = "" } = {}) {
   const url = new URL(route, base);
   assert.equal(url.origin, base);
   assert.equal(url.hostname, "127.0.0.1");
   assert.equal(url.protocol, "http:");
   if (forwardedHost) assert.match(forwardedHost, /^[a-z0-9.-]+$/);
+  assert.ok(method === "GET" || method === "POST");
+  if (method === "POST") headers = { ...headers, "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) };
   const host = forwardedHost || url.host;
   const forwarded = forwardedHost ? "X-Forwarded-Proto: https\r\n" : "";
   const extra = Object.entries(headers).map(([name, value]) => {
@@ -42,7 +44,7 @@ export function receiveHeaderBlock(base, route, forwardedHost, headers = {}) {
     socket.on("error", reject);
     socket.on("end", () => reject(new Error("Incomplete HTTP header block")));
     socket.on("connect", () => socket.write(
-      `GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${host}\r\n${forwarded}${extra}Accept-Encoding: identity\r\nConnection: close\r\n\r\n`,
+      `${method} ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${host}\r\n${forwarded}${extra}Accept-Encoding: identity\r\nConnection: close\r\n\r\n${body}`,
     ));
     socket.on("data", bytes => {
       buffer = Buffer.concat([buffer, bytes]);

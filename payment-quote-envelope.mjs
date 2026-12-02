@@ -1,0 +1,109 @@
+import { STATUS_CODES } from "node:http";
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
+import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
+
+export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
+// Node can add Date, Connection, Keep-Alive and framing after res.end starts.
+const HTTP1_AUTOMATIC_HEADER_ALLOWANCE = 192;
+const PAYMENT_REQUIRED = "Payment-Required";
+
+function fitsHttp1Quote(res) {
+  let bytes = Buffer.byteLength(`HTTP/1.1 402 ${res.statusMessage || STATUS_CODES[402]}\r\n\r\n`)
+    + HTTP1_AUTOMATIC_HEADER_ALLOWANCE;
+  for (const [name, value] of Object.entries(res.getHeaders())) {
+    for (const field of Array.isArray(value) ? value : [value]) {
+      bytes += Buffer.byteLength(`${name}: ${field}\r\n`);
+    }
+  }
+  return bytes < PAYMENT_QUOTE_HTTP1_LIMIT;
+}
+
+function omitSchemaDescriptions(schema) {
+  if (!schema || typeof schema !== "object") return schema;
+  const { description, ...rest } = schema;
+  for (const key of ["properties", "$defs", "patternProperties"]) {
+    if (rest[key]) rest[key] = Object.fromEntries(Object.entries(rest[key]).map(
+      ([name, child]) => [name, omitSchemaDescriptions(child)],
+    ));
+  }
+  for (const key of ["items", "additionalProperties"]) {
+    if (rest[key]) rest[key] = omitSchemaDescriptions(rest[key]);
+  }
+  return rest;
+}
+
+function preserveDiscoveryInBody(chunk, encoding, quote) {
+  if (typeof chunk !== "string" && !Buffer.isBuffer(chunk)) return;
+  try {
+    const body = JSON.parse(Buffer.isBuffer(chunk) ? chunk.toString(encoding) : chunk);
+    if (!body || typeof body !== "object" || Array.isArray(body) || body.extensions?.bazaar) return;
+    return JSON.stringify({
+      ...body,
+      resource: body.resource ?? quote.resource,
+      extensions: { ...body.extensions, bazaar: quote.extensions.bazaar },
+    });
+  } catch {
+    // A non-JSON paywall has no extension body. Its normal discovery URL remains available.
+  }
+}
+
+function replyWithJson(res, send, body, callback) {
+  res.removeHeader("ETag");
+  res.removeHeader("Content-Length");
+  res.setHeader("Content-Length", Buffer.byteLength(body));
+  return send.call(res, body, "utf8", callback);
+}
+
+// Runs at the end of the shared HTTP response path, after CORS, MPP and
+// route-owned fields are set. Keep all payment and receipt fields in the
+// standard x402 header. The optional Bazaar contract can travel in JSON.
+export function capPaymentQuoteEnvelope(req, res, next) {
+  const send = res.end;
+  const setHeader = res.setHeader;
+  res.end = function endPaymentQuote(chunk, encoding, callback) {
+    if (this.statusCode !== 402 || this.headersSent || fitsHttp1Quote(this)) {
+      return send.apply(this, arguments);
+    }
+    const done = [callback, encoding, chunk].find(value => typeof value === "function");
+    const encoded = this.getHeader(PAYMENT_REQUIRED);
+    let quote;
+    try {
+      if (typeof encoded === "string") quote = decodePaymentRequiredHeader(encoded);
+    } catch {
+      // An unreadable oversized quote follows the same unavailable response.
+    }
+    const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
+    if (bazaar) {
+      const path = req.path.toLowerCase().replace(/\/+$/, "");
+      const projected = {
+        ...quote,
+        resource: path === PAYMENT_OFFER_PREFLIGHT_PATH ? {
+          ...quote.resource, description: "Compare payment offers and response readiness for one HTTPS URL.",
+        } : quote.resource,
+        extensions: { ...paymentExtensions, bazaar: { ...bazaar, schema: omitSchemaDescriptions(bazaar.schema) } },
+      };
+      // Use the header setter before route adapters patch it to enrich terms.
+      setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(projected));
+      if (!fitsHttp1Quote(this)) {
+        setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...projected, extensions: paymentExtensions }));
+      }
+      if (fitsHttp1Quote(this)) {
+        const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
+        return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
+      }
+    }
+    // Never issue a challenge whose required terms cannot fit. Preserve every
+    // required field on payable responses instead of trimming signed data.
+    this.statusCode = 503;
+    this.statusMessage = STATUS_CODES[503];
+    this.removeHeader(PAYMENT_REQUIRED);
+    this.removeHeader("WWW-Authenticate");
+    this.setHeader("Cache-Control", "no-store");
+    this.setHeader("Content-Type", "application/problem+json");
+    return replyWithJson(this, send, JSON.stringify({
+      type: "about:blank", title: "Payment offer unavailable", status: 503,
+      code: "payment_offer_header_budget", charged: false,
+    }), done);
+  };
+  next();
+}
