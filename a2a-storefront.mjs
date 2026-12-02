@@ -58,7 +58,7 @@ export function buildAgentCard({ publicUrl, serviceVersion, actions = [], extrac
       },
     ],
     provider: {
-      organization: "Neomorphic LLC",
+      organization: "SameDayDesk",
       url: "https://samedaydesk.com",
     },
     version: serviceVersion,

@@ -15,6 +15,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { extractDiscoveryInfo } from "@x402/extensions/bazaar";
 import { validateBazaarContract } from "agent-payment-integrity";
 
+import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
 import { validatePaymentRequiredHeader } from "./bazaar-contract-audit.mjs";
 
 const cwd = fileURLToPath(new URL(".", import.meta.url));
@@ -292,7 +293,12 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
       assert.ok(aggregate > 8192);
       return;
     }
-    if (pythonResult) assert.deepEqual(pythonResult, { status: 402, lineBytes: quoteLine });
+    const { value, ...wire } = summarizeQuoteHeaders(await receiveHeaderBlock(base, route, host));
+    assert.equal(wire.status, 402);
+    assert.equal(wire.lineBytes, quoteLine);
+    assert.equal(value, encoded);
+    assert.ok(wire.headerBlockBytes < 8192, `Quote header block is ${wire.headerBlockBytes} bytes`);
+    if (pythonResult) assert.deepEqual(pythonResult, wire);
     assert.ok(quoteLine <= quoteBudget, `quote line is ${quoteLine} bytes`);
     assert.ok(aggregate <= retryBudget, `retry head is ${aggregate} bytes`);
     if (route === audit) {
