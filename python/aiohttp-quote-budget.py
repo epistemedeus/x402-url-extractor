@@ -19,7 +19,9 @@ async def main(base, routes):
 
     responses = []
     host = os.environ.get("AIOHTTP_QUOTE_HOST")
-    headers = {"host": host, "x-forwarded-proto": "https"} if host else None
+    headers = {"accept-encoding": "identity", "connection": "close"}
+    if host:
+        headers.update({"host": host, "x-forwarded-proto": "https"})
     async with aiohttp.ClientSession() as client:
         for route in routes:
             if not route.startswith("/"):
@@ -29,7 +31,14 @@ async def main(base, routes):
                 async with client.get(url, headers=headers, allow_redirects=False) as response:
                     [(name, value)] = [(name, value) for name, value in response.raw_headers
                                        if name.lower() == b"payment-required"]
-                    responses.append({"status": response.status, "lineBytes": len(name) + len(value) + 4})
+                    version = response.version
+                    status_line = f"HTTP/{version.major}.{version.minor} {response.status} {response.reason}\r\n"
+                    field_bytes = sum(len(key) + len(val) + 4 for key, val in response.raw_headers)
+                    responses.append({
+                        "status": response.status,
+                        "lineBytes": len(name) + len(value) + 4,
+                        "headerBlockBytes": len(status_line.encode("ascii")) + field_bytes + 2,
+                    })
                     await response.read()
             except aiohttp.ClientResponseError as error:
                 if error.status != 400 or "more than 8190 bytes" not in error.message:
