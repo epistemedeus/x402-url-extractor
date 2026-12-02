@@ -3,6 +3,7 @@ import { PaymentPayloadV2Schema, PaymentRequiredV2Schema } from "@x402/core/sche
 import { x402HTTPResourceServer, x402ResourceServer } from "@x402/core/server";
 import { isDeepStrictEqual } from "node:util";
 import { getDiscoveryQuoteOutput } from "./discovery-contract.mjs";
+import { gatewayQuoteHelp, recordGatewayHttpRefusal } from "./caller-errors/gateway.mjs";
 
 const UNPAID_ERROR = "Payment required";
 
@@ -183,14 +184,17 @@ export class LegacyBodyX402HTTPResourceServer extends x402HTTPResourceServer {
     const issue = response.status === 402 && auditCredentialProblem(context.adapter);
     if (issue) {
       const decoded = decodePaymentRequired(response.headers["PAYMENT-REQUIRED"]);
-      return { ...result, response: {
+      void recordGatewayHttpRefusal(context.adapter, issue.code);
+      const refusal = {
         ...response,
         isHtml: false,
-        headers: { ...projectUnpaidQuoteHeaders(response.headers, decoded), "Content-Type": "application/problem+json" },
-        body: { type: "about:blank", title: "Payment Required", status: 402, ...issue, error: issue.detail, charged: false },
-      } };
+        headers: projectUnpaidQuoteHeaders(response.headers, decoded),
+        body: { ...issue, error: issue.detail, charged: false },
+      };
+      return { ...result, response: gatewayQuoteHelp(refusal, issue) };
     }
     if (context.paymentHeader) return result;
-    return { ...result, response: mirrorLegacyX402Body(result.response) };
+    const projected = mirrorLegacyX402Body(response);
+    return projected === response ? result : { ...result, response: gatewayQuoteHelp(projected) };
   }
 }
