@@ -265,7 +265,7 @@ import {
   pageChangeHttpOutputSchema,
 } from "./page-change-http.mjs";
 import { PAGE_CHANGE_MCP_PATH, isPageChangeMcpPath, mountPageChangeMcp } from "./page-change-mcp.mjs";
-import { buildRouteBindingReport } from "./route-binding-inspect.mjs";
+import { buildRouteBindingReport, collectExpressBindings } from "./route-binding-inspect.mjs";
 import {
   CAREERS_BOARD_AMOUNT_ATOMIC,
   CAREERS_BOARD_COLD_PATH,
@@ -598,11 +598,16 @@ app.use((req, res, next) => {
   if (req.path === "/mcp" || isPageChangeMcpPath(req.path) || isScopedRepairPath(req.path) || isPageChangeHttpPath(req.path) || isLockfilePinDeltaPath(req.path)) return next();
   return jsonParser(req, res, next);
 });
-// Parsing precedes observation and the semantic validator. Keep that boundary:
-// no event or semantic code, and no default parser message echoing caller bytes.
+// A supported request with malformed JSON stops before its validator. Requests
+// with no matching operation can proceed to the terminal method/path response.
 app.use((error, req, res, next) => {
-  if (error?.type !== "entity.parse.failed"
-    || !(req.path === "/mcp" || (EXTRACT_BATCH_ENABLED && req.path === EXTRACT_BATCH_PATH))) return next(error);
+  if (error?.type !== "entity.parse.failed") return next(error);
+  const methods = serviceMethodsFor(req.path);
+  const matchesMethod = methods?.includes(req.method)
+    || req.method === "HEAD" && methods?.includes("GET")
+    || req.method === "OPTIONS" && methods?.length;
+  if (!matchesMethod) return next();
+  if (!(req.path === "/mcp" || (EXTRACT_BATCH_ENABLED && req.path === EXTRACT_BATCH_PATH))) return next(error);
   res.set("Cache-Control", "no-store");
   return res.status(400).json({ ok: false, error: "invalid_json", charged: false });
 });
@@ -2451,7 +2456,7 @@ const isUnsignedDiscoveryProbe = (req) => (
 );
 
 function unchargedInvalidRequest(res, error) {
-  return res.status(400).json({ ok: false, error, charged: false });
+  return res.set("Cache-Control", "no-store").status(400).json({ ok: false, error, charged: false });
 }
 
 // Repeated scalar query keys can otherwise be parsed as arrays after payment.
@@ -2487,8 +2492,9 @@ function requireStringQuery(req, res, next, {
   error,
   optionalStrings = [],
   validate = () => true,
+  allowBareDiscovery = true,
 }) {
-  if (isUnsignedDiscoveryProbe(req)) return next();
+  if (allowBareDiscovery && isUnsignedDiscoveryProbe(req)) return next();
   const value = aliases.map((name) => req.query[name]).find(Boolean);
   let valid = false;
   try {
@@ -2508,10 +2514,8 @@ const isPublicDomainInput = (value) => Boolean(assertPublicHttpUrl(
 ));
 const isPublicGitHubRepo = (value) => Boolean(parseRepo(value));
 
-// Keep required-input validation ahead of both payment rails. The bare
-// credential-free exception exists only to expose machine-readable terms.
+// These routes require complete input before replay admission or a payment offer.
 app.get("/extract", (req, res, next) => {
-  if (isUnsignedDiscoveryProbe(req)) return next();
   const url = req.query.url;
   let urlOk = false;
   try {
@@ -2530,6 +2534,35 @@ app.get("/extract", (req, res, next) => {
   }
   return next();
 });
+app.get("/read", (req, res, next) => requireStringQuery(req, res, next, {
+  aliases: ["url"],
+  error: "url must be a public HTTP or HTTPS URL",
+  validate: isPublicHttpUrl,
+  allowBareDiscovery: false,
+}));
+app.get("/enrich", (req, res, next) => requireStringQuery(req, res, next, {
+  aliases: ["domain", "url"],
+  error: "domain must identify a public HTTP or HTTPS origin",
+  validate: isPublicDomainInput,
+  allowBareDiscovery: false,
+}));
+app.get(SELLER_INTEGRITY_AUDIT_ROUTE, (req, res, next) => {
+  try {
+    res.locals.sellerIntegrityAuditInput = normalizeSellerIntegrityAuditInput(req.query);
+    return next();
+  } catch (error) {
+    const message = error instanceof SellerIntegrityAuditError
+      ? error.message
+      : "invalid seller-integrity audit request";
+    return res.set("Cache-Control", "no-store").status(400).json({
+      ok: false,
+      product: "samedaydesk-seller-integrity-audit",
+      error: message,
+      charged: false,
+      boundary: { credentialsUsed: false, targetPaymentSigned: false, targetPaymentSent: false },
+    });
+  }
+});
 // Return a short-lived response for an exact admitted logical retry before
 // settlement. Changed admitted request bindings fail with an uncharged 409.
 if (EXTRACT_BATCH_ENABLED) app.post(EXTRACT_BATCH_PATH, validateExtractBatchRequest);
@@ -2546,11 +2579,6 @@ app.get(CAREERS_BOARD_PATH, function validateCareersBoardRequest(req, res, next)
 });
 app.use((req, res, next) => idempotencyReplay.middleware(req, res, next).catch(next));
 
-app.get("/read", (req, res, next) => requireStringQuery(req, res, next, {
-  aliases: ["url"],
-  error: "url must be a public HTTP or HTTPS URL",
-  validate: isPublicHttpUrl,
-}));
 app.get("/scan", (req, res, next) => requireStringQuery(req, res, next, {
   aliases: ["repo"],
   error: "repo must identify a public GitHub repository as owner/name or a GitHub URL",
@@ -2561,11 +2589,6 @@ app.get("/schemaforge", (req, res, next) => requireStringQuery(req, res, next, {
   error: "site must be a public HTTP or HTTPS URL",
   optionalStrings: ["vertical", "city"],
   validate: isPublicHttpUrl,
-}));
-app.get("/enrich", (req, res, next) => requireStringQuery(req, res, next, {
-  aliases: ["domain", "url"],
-  error: "domain must identify a public HTTP or HTTPS origin",
-  validate: isPublicDomainInput,
 }));
 app.get("/wallet-enrich", (req, res, next) => requireStringQuery(req, res, next, {
   aliases: ["address", "wallet", "addr"],
@@ -2715,27 +2738,6 @@ const validatePaymentOfferPreflightRequest = (req, res, next) => {
 };
 app.get(["/commerce/payment-offer-preflight", CIRCLE_GATEWAY_PATH], validatePaymentOfferPreflightRequest);
 app.post("/commerce/payment-offer-preflight", validatePaymentOfferPreflightRequest);
-
-// Reject malformed seller origins and paths before either payment rail runs.
-app.get("/commerce/seller-integrity-audit", (req, res, next) => {
-  if (isUnsignedDiscoveryProbe(req)) return next();
-  try {
-    res.locals.sellerIntegrityAuditInput = normalizeSellerIntegrityAuditInput(req.query);
-    return next();
-  } catch (error) {
-    const message = error instanceof SellerIntegrityAuditError
-      ? error.message
-      : "invalid seller-integrity audit request";
-    res.set("Cache-Control", "no-store");
-    return res.status(400).json({
-      ok: false,
-      product: "samedaydesk-seller-integrity-audit",
-      error: message,
-      charged: false,
-      boundary: { credentialsUsed: false, targetPaymentSigned: false, targetPaymentSent: false },
-    });
-  }
-});
 
 // Validate the capability intent and buyer-required output paths before either
 // rail charges. Directory search and bounded seller audits happen only after
@@ -4573,6 +4575,29 @@ app.get("/", (req, res) => {
   });
 });
 
+// Keep the async MCP mount ahead of the terminal JSON handler.
+const mcpRoutes = express.Router();
+app.use(mcpRoutes);
+const serviceMethods = () => new Map(collectExpressBindings(app).map(({ path, methods }) => [
+  path.toLowerCase(), Object.keys(methods).sort(),
+]));
+let allowedServiceMethods = serviceMethods();
+function serviceMethodsFor(path) {
+  const canonical = path.length > 1 ? path.toLowerCase().replace(/\/+$/, "") : path;
+  return allowedServiceMethods.get(canonical);
+}
+app.use((req, res, next) => {
+  const allowed = serviceMethodsFor(req.path);
+  if (req.method === "OPTIONS" && allowed?.length) return next();
+  res.set("Cache-Control", "no-store");
+  if (allowed?.length && !allowed.includes(req.method)) {
+    return res.set("Allow", allowed.join(", ")).status(405).json({
+      error: "method_not_allowed", next: "/.well-known/x402", charged: false,
+    });
+  }
+  return res.status(404).json({ error: "not_found", next: "/.well-known/x402", charged: false });
+});
+
 const constructionAcceptance = constructionParityReceipt();
 const routeBindingInspectOnly = process.env.X402_ROUTE_BINDING_INSPECT === "1";
 if (!routeBindingInspectOnly) {
@@ -4764,7 +4789,7 @@ import("./mcp-server.mjs")
       process.stdout.write(payload);
       process.exit(report.ok ? 0 : 1);
     }
-    return mountMcp(app, {
+    return mountMcp(mcpRoutes, {
       // Current clients may pin 2026-07-28. Claim-less requests, including
       // initialize, stay on the existing v1 handler, verifier, and recovery.
       modernProtocol: true,
@@ -4792,6 +4817,7 @@ import("./mcp-server.mjs")
     assertSameMcpProjection(mcpCatalogPublication.projection, r.projection);
     mcpCatalogPublication.state = "ready";
     mcpMountResult = r;
+    allowedServiceMethods = serviceMethods();
     console.log(`  MCP server:  POST /mcp (${r.toolCount} paid tools)`);
   })
   .catch((e) => {

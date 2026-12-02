@@ -1,5 +1,5 @@
-import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
-import { PaymentRequiredV2Schema } from "@x402/core/schemas";
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentRequiredHeader } from "@x402/core/http";
+import { PaymentPayloadV2Schema, PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { x402HTTPResourceServer, x402ResourceServer } from "@x402/core/server";
 import { isDeepStrictEqual } from "node:util";
 import { getDiscoveryQuoteOutput } from "./discovery-contract.mjs";
@@ -145,10 +145,44 @@ export class QuoteX402ResourceServer extends x402ResourceServer {
   }
 }
 
+function auditCredentialProblem(adapter) {
+  if (adapter.getMethod() !== "GET" || adapter.getPath().toLowerCase().replace(/\/+$/, "") !== "/commerce/seller-integrity-audit") return null;
+  const signature = adapter.getHeader("payment-signature");
+  if (signature === undefined) {
+    return adapter.getHeader("x-payment") === undefined ? null : {
+      code: "unsupported_payment_header",
+      detail: "Use PAYMENT-SIGNATURE with an encoded x402 version 2 credential. X-PAYMENT is the version 1 header.",
+    };
+  }
+  let payload;
+  try { payload = decodePaymentSignatureHeader(signature); } catch { /* Report the credential shape below. */ }
+  if (payload?.x402Version === 1) return {
+    code: "unsupported_x402_version",
+    detail: "Encode an x402 version 2 credential in PAYMENT-SIGNATURE. The supplied credential uses version 1.",
+  };
+  if (PaymentPayloadV2Schema.safeParse(payload).success) return null;
+  return { code: "invalid_payment_signature", detail: "PAYMENT-SIGNATURE must contain a readable x402 version 2 credential." };
+}
+
 export class LegacyBodyX402HTTPResourceServer extends x402HTTPResourceServer {
+  extractPayment(adapter) {
+    // Keep invalid audit credentials on the ordinary unsigned challenge path.
+    if (auditCredentialProblem(adapter)) return null;
+    return super.extractPayment(adapter);
+  }
+
   async processHTTPRequest(context, paywallConfig) {
     const result = await super.processHTTPRequest(context, paywallConfig);
-    if (context.paymentHeader || result.type !== "payment-error") return result;
+    if (result.type !== "payment-error") return result;
+    const response = result.response;
+    const issue = response.status === 402 && auditCredentialProblem(context.adapter);
+    if (issue) return { ...result, response: {
+      ...response,
+      isHtml: false,
+      headers: { ...response.headers, "Content-Type": "application/problem+json" },
+      body: { type: "about:blank", title: "Payment Required", status: 402, ...issue, error: issue.detail, charged: false },
+    } };
+    if (context.paymentHeader) return result;
     return { ...result, response: mirrorLegacyX402Body(result.response) };
   }
 }

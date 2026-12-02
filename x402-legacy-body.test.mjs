@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodePaymentRequiredHeader } from "@x402/core/http";
+import { encodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import {
   buildLegacyCompatiblePaymentRequired,
+  LegacyBodyX402HTTPResourceServer,
   mirrorLegacyX402Body,
+  QuoteX402ResourceServer,
 } from "./x402-legacy-body.mjs";
 
 const paymentRequired = {
@@ -38,6 +40,24 @@ const paymentRequired = {
 function encoded(value = paymentRequired) {
   return encodePaymentRequiredHeader(value);
 }
+
+test("passes a well-formed audit credential to the ordinary x402 receiver", () => {
+  const path = "/commerce/seller-integrity-audit";
+  const credential = {
+    x402Version: 2,
+    resource: { ...paymentRequired.resource, url: "https://example.com" + path },
+    accepted: paymentRequired.accepts[0],
+    payload: { fixture: "encoding-only" },
+  };
+  const header = encodePaymentSignatureHeader(credential);
+  const server = new LegacyBodyX402HTTPResourceServer(new QuoteX402ResourceServer(), {});
+  const received = server.extractPayment({
+    getPath: () => path,
+    getMethod: () => "GET",
+    getHeader: (name) => name === "payment-signature" ? header : undefined,
+  });
+  assert.deepEqual(received, credential);
+});
 
 test("mirrors v2 payment data with legacy aliases without changing the offer", () => {
   const body = buildLegacyCompatiblePaymentRequired(encoded());

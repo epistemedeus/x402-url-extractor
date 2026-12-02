@@ -24,6 +24,10 @@ export function normalizeSellerIntegrityAuditInput(input = {}) {
   const allowed = new Set(["origin", "route", "method", "requiredPaths", "requireBazaar", "referral"]);
   const unknown = Object.keys(input).filter((key) => !allowed.has(key));
   if (unknown.length) throw new SellerIntegrityAuditError(`unsupported input field: ${unknown.sort()[0]}`);
+  const missing = ["origin", "route"].filter((field) => input[field] == null || input[field] === "");
+  if (missing.length) {
+    throw new SellerIntegrityAuditError(`${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} required`);
+  }
 
   let origin;
   try {
