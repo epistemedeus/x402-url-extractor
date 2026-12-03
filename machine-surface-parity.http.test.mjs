@@ -75,6 +75,8 @@ async function checkAuditQuote(base, route, t) {
   assert.ok(encoded);
   const quote = JSON.parse(Buffer.from(encoded, "base64"));
   const legacy = await response.json();
+  assert.match(response.headers.get("content-type") ?? "", /^application\/problem\+json\b/);
+  assert.match(response.headers.get("link") ?? "", /; rel="help"/);
   const bytes = paymentRequiredLineBytes(encoded);
   t.diagnostic(`Node ${route}: ${response.status}; PAYMENT-REQUIRED value=${encoded.length}, line=${bytes}`);
   assert.ok(bytes <= PAYMENT_REQUIRED_LINE_BUDGET, `audit quote line is ${bytes} bytes`);
@@ -126,7 +128,10 @@ async function checkAuditQuote(base, route, t) {
   assert.deepEqual(JSON.parse(Buffer.from(encodedWithReceipt, "base64")), {
     ...quote, extensions: { ...quote.extensions, "offer-receipt": offerReceipt },
   });
-  assert.deepEqual(mirrored.body, { ...legacy, extensions: withReceipt.extensions });
+  const { type, title, status, detail, help, ...paymentBody } = legacy;
+  assert.deepEqual(mirrored.body, { ...paymentBody, extensions: withReceipt.extensions });
+  assert.deepEqual({ type, title, status }, { type: "about:blank", title: "Payment Required", status: 402 });
+  assert.ok(help.fix && help.url && detail.includes(help.fix) && detail.includes(help.url));
   return { quote, legacy, bytes };
 }
 
@@ -343,7 +348,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     const { value, ...headers } = summarizeQuoteHeaders(await receiveHeaderBlock(base, route));
     assert.equal(headers.status, 402, route);
     assert.equal(headers.lineBytes, [extractBytes, requiredAudit.bytes, completeAudit.bytes][index], route);
-    assert.ok(headers.headerBlockBytes < 8192, `Full HTTP/1 header block at ${route}`);
+    assert.ok(headers.headerBlockBytes < 6500, `Full HTTP/1 header block at ${route}`);
     assert.equal(decodePaymentRequiredHeader(value).resource.url, base + route);
     return headers;
   }));

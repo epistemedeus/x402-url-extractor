@@ -329,6 +329,7 @@ import {
 import { renderGatewayLanding, wantsGatewayHtml } from "./gateway-landing.mjs";
 import { createBrowserAgentCorsMiddleware, declarePaidBrowserCors } from "./gateway-cors.mjs";
 import { capPaymentQuoteEnvelope, PAYMENT_QUOTE_DESCRIPTIONS } from "./payment-quote-envelope.mjs";
+import { appendGatewayHelpLink } from "./caller-errors/gateway.mjs";
 import { bindDeclaredHttpRoute, decorateMcpTool, listMcpToolMetadata } from "./mcp-tool-metadata.mjs";
 import { BUYER_POLICY_REFERENCE } from "./buyer-policy-reference.mjs";
 import {
@@ -589,6 +590,7 @@ if (!VIBES_CODED_ENABLED) {
 }
 let browserPaidMethods;
 app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
+app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
 const jsonParser = express.json({
   limit: ORDINARY_HTTP_JSON_MAX_BYTES,

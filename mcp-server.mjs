@@ -28,6 +28,7 @@ import express from "express";
 import { z } from "zod";
 import { merchantMcpStandardSchema, setLegacyMcpToolList } from "./mcp-zod4-wire.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { gatewayMcpQuoteHelp, recordGatewayMcpRefusal } from "./caller-errors/gateway.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { x402ResourceServer } from "@x402/core/server";
 import { PaymentRequiredV2Schema, NetworkSchemaV2 } from "@x402/core/schemas";
@@ -376,18 +377,22 @@ function httpRouteToolHandler(tool, baseUrl) {
   }
   return async (_args, extra) => {
     const request = mcpHttpRequestAls.getStore();
+    const refuse = (result) => {
+      void recordGatewayMcpRefusal(request?.headers?.["x-pilot-qa"], request?.headers?.["commons-qa"]);
+      return result;
+    };
     let requestPath = route.path;
     let body = null;
     if (method === "GET") {
       const bounded = boundedGetArguments(_args, route.maxRequestBytes);
       if (bounded.error) {
-        return { ...asToolResult({ ok: false, error: bounded.error, charged: false }), isError: true };
+        return refuse({ ...asToolResult({ ok: false, error: bounded.error, charged: false }), isError: true });
       }
       requestPath = bounded.query ? `${route.path}?${bounded.query}` : route.path;
     } else {
       body = JSON.stringify(request?.body?.params?.arguments ?? _args);
       if (Buffer.byteLength(body) > route.maxRequestBytes) {
-        return { ...asToolResult({ ok: false, error: "request_body_too_large", charged: false }), isError: true };
+        return refuse({ ...asToolResult({ ok: false, error: "request_body_too_large", charged: false }), isError: true });
       }
     }
     const headers = { host: resource.host, "x-forwarded-proto": "https" };
@@ -405,7 +410,7 @@ function httpRouteToolHandler(tool, baseUrl) {
     const payment = extra?._meta?.[MCP_PAYMENT_META_KEY];
     if (payment) headers["payment-signature"] = Buffer.from(JSON.stringify(payment)).toString("base64");
     if (headers.authorization && (headers["payment-signature"] || headers["x-payment"] || headers["x-payment-signature"])) {
-      return { ...asToolResult({ ok: false, error: "choose_one_payment_rail", charged: false }), isError: true };
+      return refuse({ ...asToolResult({ ok: false, error: "choose_one_payment_rail", charged: false }), isError: true });
     }
     for (const name of ["payment-signature", "x-payment", "x-payment-signature"]) {
       if (!headers[name]) continue;
@@ -413,8 +418,8 @@ function httpRouteToolHandler(tool, baseUrl) {
         const credential = JSON.parse(Buffer.from(headers[name], "base64").toString("utf8"));
         if (credential.resource?.url !== `${resource.origin}${requestPath}`) throw new Error("wrong resource");
       } catch {
-        return { ...asToolResult({ ok: false, error: "payment_resource_mismatch", charged: false,
-          resource: resource.href }), isError: true };
+        return refuse({ ...asToolResult({ ok: false, error: "payment_resource_mismatch", charged: false,
+          resource: resource.href }), isError: true });
       }
     }
     try {
@@ -433,8 +438,9 @@ function httpRouteToolHandler(tool, baseUrl) {
       }
       // Use the canonical v2 offer, not the legacy discovery body (which adds
       // non-payment fields to accepts.extra and cannot be echoed as v2 terms).
-      const value = response.statusCode === 402 && response.headers["payment-required"]
-        ? JSON.parse(Buffer.from(response.headers["payment-required"], "base64").toString("utf8"))
+      const quote = response.statusCode === 402 && response.headers["payment-required"];
+      const value = quote
+        ? JSON.parse(Buffer.from(quote, "base64").toString("utf8"))
         : JSON.parse(Buffer.concat(chunks).toString("utf8"));
       const publicHeaders = {};
       for (const name of ["www-authenticate", "payment-receipt", "payment-required", "payment-response"]) {
@@ -446,6 +452,7 @@ function httpRouteToolHandler(tool, baseUrl) {
       const result = withoutSuccessShapedStructuredContent({ ...asToolResult(value, { structured }),
         ...(!(response.statusCode >= 200 && response.statusCode < 300) || value.error ? { isError: true } : {}),
         _meta: { "samedaydesk/http": { resource: resource.href, status: response.statusCode, headers: publicHeaders } } });
+      if (quote) result.content[0].text = JSON.stringify(gatewayMcpQuoteHelp(value));
       const feedbackMeta = callerResultFeedbackMetaFromHeaders(response.headers);
       if (feedbackMeta) result._meta["samedaydesk/caller-result-feedback"] = feedbackMeta;
       const proof = response.headers["payment-response"];
