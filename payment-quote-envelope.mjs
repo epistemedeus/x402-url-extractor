@@ -6,6 +6,7 @@ import { getDiscoveryHeaderOutputSchema, getDiscoveryHeaderOutputSchemaForInput 
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
+export const preparePaymentQuoteHeaders = Symbol("preparePaymentQuoteHeaders");
 
 // Optional display text on payment offers. Discovery and the x402 legacy body
 // keep the full descriptions. The resource URL and signed terms stay intact.
@@ -187,6 +188,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     if (this.statusCode !== 402 || this.headersSent) {
       return send.apply(this, arguments);
     }
+    const undoPreparedHeaders = this[preparePaymentQuoteHeaders]?.(chunk, encoding);
     const path = req.path.toLowerCase().replace(/\/+$/, "");
     // Keep the existing x402-only wire projection. The typed profile is for
     // Gateway quotes where an MPP challenge shares the same HTTP budget.
@@ -260,6 +262,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     }
     // Never issue a challenge whose required terms cannot fit. Preserve every
     // required field on payable responses instead of trimming signed data.
+    undoPreparedHeaders?.();
     this.statusCode = 503;
     this.statusMessage = STATUS_CODES[503];
     this.removeHeader(PAYMENT_REQUIRED);

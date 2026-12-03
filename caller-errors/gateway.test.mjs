@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { appendGatewayHelpLink, gatewayMcpQuoteHelp, gatewayQuoteHelp } from "./gateway.mjs";
+import { capPaymentQuoteEnvelope } from "../payment-quote-envelope.mjs";
 
 const payment = {
   x402Version: 2,
@@ -83,6 +84,33 @@ test("the received record is scoped to the matching refusal and preserves Link b
   assert.deepEqual(complete([prior, link], 0), [prior, link]);
   assert.equal(complete(prior, 6000), prior);
   assert.equal(complete(prior, 0, { method: "GET", path: "/extract/archive" }), prior);
+});
+
+test("an irreducible 402 keeps its existing fail-closed response and evidence Link", () => {
+  const req = { method: "GET", path: "/commerce/seller-integrity-audit" };
+  const issue = { code: "invalid_payment_signature", detail: "Malformed credential." };
+  const refusal = gatewayQuoteHelp({ status: 402, headers, body: { ...issue, charged: false } }, issue);
+  const prior = '<https://agents.samedaydesk.com/.well-known/x402>; rel="service-desc"';
+  const fields = Object.fromEntries(Object.entries(refusal.headers).map(([key, value]) => [key.toLowerCase(), value]));
+  Object.assign(fields, { link: [prior], "x-padding": "x".repeat(6400), "x-powered-by": "Express" });
+  const res = {
+    statusCode: 402, headersSent: false,
+    getHeader: name => fields[name.toLowerCase()],
+    getHeaders: () => fields,
+    setHeader: (name, value) => { fields[name.toLowerCase()] = value; },
+    removeHeader: name => { delete fields[name.toLowerCase()]; },
+    end: chunk => chunk,
+  };
+  appendGatewayHelpLink(req, res, () => {});
+  capPaymentQuoteEnvelope(req, res, () => {});
+  const body = JSON.parse(res.end(JSON.stringify(refusal.body)));
+  assert.equal(res.statusCode, 503);
+  assert.equal(body.code, "payment_offer_header_budget");
+  assert.equal(body.charged, false);
+  assert.deepEqual(fields.link, [prior]);
+  assert.equal(fields["x-powered-by"], "Express");
+  assert.equal(fields["payment-required"], undefined);
+  assert.equal(fields["www-authenticate"], undefined);
 });
 
 test("merchant input refusals and unsigned audit recovery keep their existing wire contract", { timeout: 15000 }, async t => {
