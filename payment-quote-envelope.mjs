@@ -188,7 +188,12 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       return send.apply(this, arguments);
     }
     const path = req.path.toLowerCase().replace(/\/+$/, "");
-    const outputSchema = getDiscoveryHeaderOutputSchema(path, req.method);
+    // Keep the existing x402-only wire projection. The typed profile is for
+    // Gateway quotes where an MPP challenge shares the same HTTP budget.
+    const mppChallenge = this.getHeader("WWW-Authenticate");
+    const outputSchema = typeof mppChallenge === "string" && mppChallenge.startsWith("Payment ")
+      ? getDiscoveryHeaderOutputSchema(path, req.method)
+      : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
     if (!outputSchema && fitsOriginal) return send.apply(this, arguments);
 
