@@ -1,5 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
+import { PaymentRequiredV2Schema } from "@x402/core/schemas";
+import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
@@ -45,62 +47,76 @@ function omitSchemaDescriptions(schema) {
   return rest;
 }
 
-const SELLER_INTEGRITY_AUDIT_PATH = "/commerce/seller-integrity-audit";
-const QUERY_METHODS = new Set(["GET", "HEAD", "DELETE"]);
+// Only plain field-based request schemas can be narrowed to the required
+// inputs. The smaller example remains a valid request under the full
+// declaration. Keep conditional or cross-field rules intact.
+const FIELD_SCHEMA_KEYS = new Set(["type", "properties", "required", "additionalProperties", "title"]);
 
-function conciseQueryField(source) {
-  if (!source || typeof source !== "object" || Array.isArray(source)) return { type: "string" };
-  const field = { type: typeof source.type === "string" ? source.type : "string" };
-  if (typeof source.format === "string") field.format = source.format;
-  if (typeof source.pattern === "string") field.pattern = source.pattern;
-  return field;
+function keepRequiredFields(input, inputSchema, container) {
+  const example = input[container];
+  const schema = inputSchema.properties[container];
+  if (!example || Array.isArray(example) || typeof example !== "object"
+      || schema?.type !== "object" || !schema.properties
+      || (schema.required !== undefined && !Array.isArray(schema.required))
+      || Object.keys(schema).some(key => !FIELD_SCHEMA_KEYS.has(key))) return;
+
+  const required = new Set(schema.required ?? []);
+  if (Object.keys(schema.properties).length === required.size) return;
+  input[container] = Object.fromEntries(Object.entries(example).filter(([key]) => required.has(key)));
+  inputSchema.properties[container] = {
+    ...schema,
+    properties: Object.fromEntries(Object.entries(schema.properties).filter(([key]) => required.has(key))),
+    additionalProperties: false,
+  };
 }
 
-// Header-only projection. The JSON body keeps the full Bazaar declaration.
-function compactSellerIntegrityBazaar(bazaar) {
-  const input = bazaar?.info?.input;
-  const query = input?.queryParams;
-  if (!input || typeof input !== "object" || Array.isArray(input) || input.type !== "http") return null;
-  if (!query || typeof query !== "object" || Array.isArray(query)) return null;
-  if (typeof query.origin !== "string" || query.origin.length === 0) return null;
-  if (typeof query.route !== "string" || query.route.length === 0) return null;
-  const method = QUERY_METHODS.has(input.method) ? input.method : undefined;
-  const querySchema = bazaar.schema?.properties?.input?.properties?.queryParams?.properties;
-  return {
-    info: {
-      input: {
-        type: "http",
-        ...(method ? { method } : {}),
-        queryParams: { origin: query.origin, route: query.route },
-      },
-      output: { type: "json" },
-    },
-    schema: {
-      type: "object",
-      properties: {
-        input: {
-          type: "object",
-          properties: {
-            queryParams: {
-              type: "object",
-              properties: {
-                origin: conciseQueryField(querySchema?.origin),
-                route: conciseQueryField(querySchema?.route),
-              },
-              required: ["origin", "route"],
-            },
-          },
-          required: ["queryParams"],
-        },
-        output: {
-          type: "object",
-          properties: { type: { type: "string" } },
-          required: ["type"],
-        },
-      },
-      required: ["input", "output"],
-    },
-  };
+function compactInput(input, inputSchema) {
+  for (const key of ["type", "method", "bodyType"]) {
+    const field = inputSchema.properties?.[key];
+    if (typeof input[key] === "string" && field
+        && (field.type === undefined || field.type === "string")
+        && Object.keys(field).every(name => ["type", "const", "enum"].includes(name))
+        && ((field.const === input[key] && field.enum === undefined)
+          || (field.const === undefined && Array.isArray(field.enum) && field.enum.includes(input[key])))) {
+      inputSchema.properties[key] = { const: input[key] };
+    }
+  }
+}
+
+function optional(schema, field) {
+  return schema.required === undefined || (Array.isArray(schema.required) && !schema.required.includes(field));
+}
+
+// The producer and retry validator both use these exact projections of the
+// advertised declaration. The JSON body keeps the full request and response.
+export function* compactQuoteBazaar(bazaar) {
+  const inputSchema = bazaar?.schema?.properties?.input;
+  if (bazaar?.info?.input?.type !== "http" || !inputSchema?.properties) return;
+
+  const schema = omitSchemaDescriptions(bazaar.schema);
+  const info = { ...bazaar.info, input: { ...bazaar.info.input } };
+  const output = schema.properties.output;
+  if (output?.properties && optional(output, "example")) {
+    const { example, format, ...rest } = info.output ?? {};
+    if (info.output) info.output = optional(output, "format") ? rest : { ...rest, format };
+    delete output.properties.example;
+  }
+  compactInput(info.input, schema.properties.input);
+  yield { ...bazaar, info, schema };
+
+  const minimal = structuredClone({ ...bazaar, info, schema });
+  if (optional(minimal.schema, "output")) {
+    delete minimal.info.output;
+    delete minimal.schema.properties.output;
+  }
+  for (const container of ["queryParams", "body"]) {
+    keepRequiredFields(minimal.info.input, minimal.schema.properties.input, container);
+  }
+  yield minimal;
+}
+
+function validBazaar(bazaar) {
+  return validateDiscoveryExtensionSpec(bazaar).valid && validateDiscoveryExtension(bazaar).valid;
 }
 
 function preserveDiscoveryInBody(chunk, encoding, quote) {
@@ -127,9 +143,8 @@ function replyWithJson(res, send, body, callback) {
 
 // Runs at the end of the shared HTTP response path, after CORS, MPP and
 // route-owned fields are set. Keep all payment and receipt fields in the
-// standard x402 header. The full Bazaar contract stays in JSON. When the
-// seller integrity audit quote cannot fit that contract, the header keeps
-// a compact origin and route schema instead of dropping Bazaar.
+// standard x402 header. When the full contract cannot fit, keep a valid
+// route-specific Bazaar input in the header and the full contract in JSON.
 export function capPaymentQuoteEnvelope(req, res, next) {
   const send = res.end;
   const setHeader = res.setHeader;
@@ -141,7 +156,10 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     const encoded = this.getHeader(PAYMENT_REQUIRED);
     let quote;
     try {
-      if (typeof encoded === "string") quote = decodePaymentRequiredHeader(encoded);
+      if (typeof encoded === "string") {
+        const decoded = decodePaymentRequiredHeader(encoded);
+        if (PaymentRequiredV2Schema.safeParse(decoded).success) quote = decoded;
+      }
     } catch {
       // An unreadable oversized quote follows the same unavailable response.
     }
@@ -156,19 +174,23 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       };
       // Use the header setter before route adapters patch it to enrich terms.
       setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(projected));
-      if (!fitsHttp1Quote(this) && path === SELLER_INTEGRITY_AUDIT_PATH) {
-        const compact = compactSellerIntegrityBazaar(bazaar);
-        if (compact) {
-          setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
-            ...projected,
-            extensions: { ...paymentExtensions, bazaar: compact },
-          }));
+      let fits = fitsHttp1Quote(this) && validBazaar(projected.extensions.bazaar);
+      if (!fits) {
+        // These presentation fields also appear in the full body and catalog.
+        const { description: _description, iconUrl: _icon, ...essentialResource } = projected.resource;
+        for (const compact of compactQuoteBazaar(bazaar)) {
+          const candidate = { ...projected, extensions: { ...paymentExtensions, bazaar: compact } };
+          setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
+          fits = fitsHttp1Quote(this);
+          if (!fits) {
+            setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...candidate, resource: essentialResource }));
+            fits = fitsHttp1Quote(this);
+          }
+          fits = fits && validBazaar(compact);
+          if (fits) break;
         }
       }
-      if (!fitsHttp1Quote(this)) {
-        setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...projected, extensions: paymentExtensions }));
-      }
-      if (fitsHttp1Quote(this)) {
+      if (fits) {
         const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
         return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
       }

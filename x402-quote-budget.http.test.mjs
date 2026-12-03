@@ -14,7 +14,7 @@ import { x402Client } from "@x402/core/client";
 import { encodePaymentSignatureHeader } from "@x402/core/http";
 import { CHAIN_CONFIGS } from "@circle-fin/x402-batching/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import { extractDiscoveryInfo } from "@x402/extensions/bazaar";
+import { extractDiscoveryInfo, validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { verifyOfferSignatureEIP712 } from "@x402/extensions/offer-receipt";
 import { privateKeyToAccount } from "viem/accounts";
 import { Challenge } from "mppx";
@@ -45,6 +45,7 @@ const search = "/commerce/contract-qualified-search";
 const surface = "/distribution/agent-surface-budget-audit";
 const preflight = "/commerce/payment-offer-preflight";
 const circlePreflight = "/gateway" + preflight;
+const publishedPreflight = "/commerce/payment-offer-preflight?url=https%3A%2F%2Fagents.samedaydesk.com%2Fdefi%2Fmorpho-position%3Faddress%3D0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e";
 const nearLimitTarget = `${publicOrigin}/catalog/${"a".repeat(1850)}`;
 const searchQuery = "service domain ownership code provenance";
 const target = `${publicOrigin}/extract?url=https%3A%2F%2Fexample.com`;
@@ -75,6 +76,25 @@ const otherProjected = [
   ["/chain/solana-transaction-receipt", ["decision", "transaction"]],
   ["/data/careers-board", ["board", "outcome", "rows"]],
 ];
+
+// With the fixed fixture signer and the same request examples, these
+// combinations have insufficient room even for the essential declaration.
+const heavyWalletExamples = [
+  "POST /security/wallet-policy-conformance",
+  "POST /security/stateful-wallet-policy-conformance",
+];
+const possibleBudgetRefusals = {
+  "builder code": new Set(heavyWalletExamples),
+  "signed offer": new Set([...heavyWalletExamples, "GET /distribution/agent-discoverability-audit"]),
+  "both extensions": new Set([
+    ...heavyWalletExamples,
+    "GET /work/opportunity-preflight",
+    "GET /distribution/agent-discoverability-audit",
+    "GET /commerce/settlement-proof",
+    "GET /commerce/contract-qualified-search",
+    "POST /lockfile-pin-delta",
+  ]),
+};
 
 const fixtureRetryHeaders = {
   "user-agent": "x402-quote-budget-fixture/1",
@@ -110,7 +130,7 @@ async function close(server) {
 }
 
 function merchantHeaders(host) {
-  return { host, "x-forwarded-proto": "https", connection: "close", origin: browserOrigin };
+  return { host, "x-forwarded-proto": "https", connection: "close", origin: browserOrigin, "x-pilot-qa": "1" };
 }
 
 function requestBytes(route, headers, method = "GET") {
@@ -207,25 +227,43 @@ async function pythonQuotes(base, host, cases) {
   return JSON.parse(stdout).responses;
 }
 
+function assertRequestProjection(header, full) {
+  assert.equal(validateDiscoveryExtension(header).valid, true);
+  const source = full.info.input;
+  const actual = header.info.input;
+  assert.equal(validateDiscoveryExtension({ ...full, info: { ...full.info, input: actual } }).valid, true);
+  const withoutDescriptions = value => JSON.parse(JSON.stringify(value,
+    (key, entry) => key === "description" && typeof entry === "string" ? undefined : entry));
+  const inputSchema = header.schema.properties.input;
+  const fullInputSchema = full.schema.properties.input;
+  assert.equal(actual.type, source.type);
+  assert.equal(actual.method, source.method);
+  assert.equal(actual.bodyType, source.bodyType);
+  assert.deepEqual(inputSchema.required, fullInputSchema.required);
+  for (const container of ["queryParams", "body", "pathParams"]) {
+    const sourceSchema = fullInputSchema.properties[container];
+    if (!sourceSchema || !source[container]) continue;
+    const schema = inputSchema.properties[container];
+    assert.deepEqual(schema.required, sourceSchema.required);
+    for (const [name, value] of Object.entries(actual[container])) {
+      assert.deepEqual(value, source[container][name]);
+    }
+    for (const [name, field] of Object.entries(schema.properties)) {
+      assert.deepEqual(withoutDescriptions(field), withoutDescriptions(sourceSchema.properties[name]));
+    }
+  }
+}
+
 function assertDiscovery(quote, legacy, indexed, keys, action) {
   const bazaar = quote.extensions.bazaar;
   const fullBazaar = legacy.extensions.bazaar;
   assert.deepEqual(validateBazaarContract(fullBazaar), { valid: true, findings: [] });
   assert.deepEqual({ ...quote.extensions, bazaar: fullBazaar }, legacy.extensions);
-  if (bazaar) {
-    assert.deepEqual(validateBazaarContract(bazaar), { valid: true, findings: [] });
-    assert.deepEqual(indexed.discoveryInfo, bazaar.info);
-    assert.deepEqual(bazaar.info.input, fullBazaar.info.input);
-    const inputs = [bazaar, fullBazaar].map(ext => ext.schema.properties.input);
-    const withoutDescriptions = input => JSON.parse(JSON.stringify(input,
-      (key, value) => key === "description" && typeof value === "string" ? undefined : value));
-    assert.deepEqual(...inputs.map(withoutDescriptions));
-    if (keys) {
-      assert.deepEqual(Object.keys(indexed.discoveryInfo.output.example), keys);
-      assert.equal(indexed.discoveryInfo.output.format, "partial-example");
-    }
-  } else {
-    assert.deepEqual(indexed.discoveryInfo, fullBazaar.info);
+  assert.deepEqual(indexed.discoveryInfo, bazaar.info);
+  assertRequestProjection(bazaar, fullBazaar);
+  if (keys && indexed.discoveryInfo.output?.example) {
+    assert.deepEqual(Object.keys(indexed.discoveryInfo.output.example), keys);
+    assert.equal(indexed.discoveryInfo.output.format, "partial-example");
   }
   if (keys) {
     assert.deepEqual(fullBazaar.info.output.example, action.response.example);
@@ -296,7 +334,9 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
 
     assert.equal(response16384.status, 204);
     assert.equal(quote.resource.url, `https://${host}${route}`);
-    assert.deepEqual({ ...quote.resource, description: legacy.resource.description }, legacy.resource);
+    const { description: _description, iconUrl: _icon, ...terms } = quote.resource;
+    const { description: _bodyDescription, iconUrl: _bodyIcon, ...bodyTerms } = legacy.resource;
+    assert.deepEqual(terms, bodyTerms);
     assert.deepEqual(payment.extensions, quote.extensions);
     assert.deepEqual(payment.accepted, quote.accepts[0]);
     const pathOnly = route.split("?")[0];
@@ -313,12 +353,7 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
     await assertSignedOffer(quote);
     assert.equal(quote.extensions["builder-code"].info.a, "bc_a");
     assert.ok(quote.extensions["payment-identifier"]);
-    assert.deepEqual(validatePaymentRequiredHeader(encoded, legacy), { valid: true, errors: [] });
-    if (!quote.extensions.bazaar) {
-      assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: false, errors: ["bazaar_extension_missing"] });
-      assert.deepEqual(validatePaymentRequiredHeader(encoded, { ...legacy, resource: { url: "https://example.com/elsewhere" } }),
-        { valid: false, errors: ["bazaar_extension_missing"] });
-    }
+    assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: true, errors: [] });
     assertVerifiedPayment(verified.at(-1).paymentPayload, payment, legacy, quote);
     const receivedPayment = verified.at(-1).paymentPayload;
     const indexed = extractDiscoveryInfo(receivedPayment, receivedPayment.accepted);
@@ -356,6 +391,7 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
     for (const edit of [
       (value) => { value.extensions["builder-code"].info.a = "bc_b"; },
       (value) => { value.accepted.amount = "1"; },
+      (value) => { value.extensions.bazaar.info.input.queryParams.url = "https://fixture.example/changed"; },
     ]) {
       const changed = await buildRetry(quote);
       edit(changed);
@@ -389,14 +425,17 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
   const maxLengthTarget = `https://example.com/${"b".repeat(2048 - "https://example.com/".length)}`;
   const body = { url: nearLimitTarget };
   const post = { method: "POST", body: JSON.stringify(body) };
+  assert.equal(Buffer.byteLength(publicOrigin + publishedPreflight), 184);
+  assert.equal(Buffer.byteLength(publishedPreflight), 154);
   const allowed = [
-    ["GET at boundary", getBoundary],
+    ["exact published preflight", publishedPreflight],
+    ["short GET", targetWithin(preflight, 1)],
     ["Circle at boundary", circleBoundary],
     ["POST recovery", preflight, undefined, post],
     ["POST at URL length limit", preflight, undefined, { method: "POST", body: JSON.stringify({ url: maxLengthTarget }) }],
   ];
   const python = await pythonQuotes(base, publicHost, [...rejected, ...allowed]);
-  const issue = await request(base, getBoundary, headers);
+  const issue = await request(base, publishedPreflight, headers);
   assert.equal(issue.status, 402);
   const payment = await client.createPaymentPayload(JSON.parse(Buffer.from(issue.headers["payment-required"], "base64")));
   const retry = { ...headers, ...fixtureRetryHeaders, "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payment) };
@@ -420,6 +459,32 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     });
     t.diagnostic(JSON.stringify({ name, status: response.status, charged: problem.charged, aiohttp: python[index] }));
   }
+  for (const [url, code] of [
+    ["http://example.com", "invalid_url"],
+    ["https://127.0.0.1/check", "ssrf_rejected"],
+    ["https://example.com/?token=fixture-only", "credential_rejected"],
+  ]) {
+    const response = await request(base, resource(preflight, { url }), retry);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers["payment-required"], undefined);
+    assert.equal(response.headers["www-authenticate"], undefined);
+    const problem = JSON.parse(response.body);
+    assert.equal(problem.code, code);
+    assert.equal(problem.charged, false);
+    assert.doesNotMatch(response.body, /fixture-only/);
+  }
+  const crowded = await request(base, getBoundary, headers);
+  assert.equal(crowded.status, 503);
+  assert.equal(crowded.headers["cache-control"], "no-store");
+  assert.equal(crowded.headers["payment-required"], undefined);
+  assert.equal(crowded.headers["www-authenticate"], undefined);
+  assert.equal(JSON.parse(crowded.body).code, "payment_offer_header_budget");
+  assert.equal(JSON.parse(crowded.body).charged, false);
+  const crowdedRaw = await receiveHeaderBlock(base, getBoundary, publicHost, { origin: browserOrigin });
+  assert.match(crowdedRaw.toString(), /^HTTP\/1\.1 503 /);
+  assert.ok(crowdedRaw.length + 192 < httpQuoteBudget);
+  t.diagnostic(JSON.stringify({ name: "288-byte GET with full quote pressure", status: crowded.status,
+    headerBlockBytes: crowdedRaw.length, charged: false }));
   const postWithQuery = await request(base, preflight + "?url=ignored", retry, post);
   assert.equal(postWithQuery.status, 400);
   assert.equal(postWithQuery.headers["payment-required"], undefined);
@@ -447,6 +512,8 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     const raw = await receiveHeaderBlock(base, route, publicHost, { origin: browserOrigin }, options);
     const { value: _, ...wire } = summarizeQuoteHeaders(raw);
     assert.ok(wire.headerBlockBytes < httpQuoteBudget, `${name}: ${wire.headerBlockBytes} header bytes`);
+    assert.ok(wire.headerBlockBytes + 192 < httpQuoteBudget, name);
+    assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: true, errors: [] });
     const pythonResult = python[rejected.length + index];
     if (pythonResult) assert.deepEqual(pythonResult, wire);
     const { network: chain, asset, amount, payTo, scheme } = quote.accepts[0];
@@ -458,7 +525,30 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     assert.equal(quote.extensions["builder-code"].info.a, builderCode);
     await assertSignedOffer(quote);
     const legacy = JSON.parse(response.body);
-    assert.ok(legacy.extensions.bazaar.info.input);
+    const { description: _description, iconUrl: _icon, ...terms } = quote.resource;
+    const { description: _bodyDescription, iconUrl: _bodyIcon, ...bodyTerms } = legacy.resource;
+    assert.deepEqual(terms, bodyTerms);
+    if (route !== circleBoundary) {
+      assert.deepEqual({ ...quote.extensions, bazaar: legacy.extensions.bazaar }, legacy.extensions);
+    }
+    const discovery = quote.extensions.bazaar;
+    const isPost = options?.method === "POST";
+    const container = isPost ? "body" : "queryParams";
+    const schema = discovery.schema.properties.input;
+    assertRequestProjection(discovery, legacy.extensions.bazaar);
+    assert.equal(discovery.info.input.method, isPost ? "POST" : "GET");
+    if (isPost) assert.equal(discovery.info.input.bodyType, "json");
+    assert.equal(discovery.info.input[container].url, new URL(publicOrigin + publishedPreflight).searchParams.get("url"));
+    assert.ok(schema.required.includes(container));
+    assert.ok(schema.properties[container].required.includes("url"));
+    assert.equal(schema.properties[container].properties.url.maxLength, 2048);
+    assert.equal(schema.properties[container].properties.url.format, "uri");
+    for (const missing of [container, "url"]) {
+      const invalid = structuredClone(discovery);
+      if (missing === container) delete invalid.info.input[container];
+      else delete invalid.info.input[container].url;
+      assert.equal(validateDiscoveryExtension(invalid).valid, false, missing);
+    }
     if (route === circleBoundary) {
       assert.equal(quote.accepts[0].extra.verifyingContract, CHAIN_CONFIGS.base.gatewayWallet);
       t.diagnostic(JSON.stringify({ name, ...wire, aiohttp: pythonResult }));
@@ -470,11 +560,22 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     assert.equal(challenge.request.amount, amount);
     assert.equal(challenge.request.currency.toLowerCase(), asset.toLowerCase());
     assert.equal(challenge.request.recipient.toLowerCase(), payTo.toLowerCase());
+    assert.equal(Challenge.verify(challenge, { secretKey: fixtureMppSecret }), true);
+    const scope = JSON.parse(Buffer.from(challenge.opaque, "base64url"));
+    assert.equal(scope._mppx_scope, `${isPost ? "POST" : "GET"} ${route}`);
     assert.equal(quote.resource.url, `${publicOrigin}${route}`);
-    assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, quote.resource.url);
-    if (quote.extensions.bazaar) {
-      assert.deepEqual(quote.extensions.bazaar.info.input, legacy.extensions.bazaar.info.input);
+    assert.ok(quote.extensions["payment-identifier"]);
+    for (const key of ["scheme", "network", "asset", "amount", "payTo", "maxTimeoutSeconds"]) {
+      assert.equal(legacy.accepts[0][key], quote.accepts[0][key], key);
     }
+    if (route === publishedPreflight) {
+      t.diagnostic(JSON.stringify({ name, status: response.status, ...wire,
+        headerOnlyValidation: "PASS", method: discovery.info.input.method,
+        requiredQueryKeys: schema.properties[container].required,
+        extensionKeys: Object.keys(quote.extensions).sort(), paymentAmount: amount,
+        resourceMatches: true, offerReceiptVerified: true, mppBindingVerified: true }));
+    }
+    assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, quote.resource.url);
     const sdkPayload = await client.createPaymentPayload(quote);
     const signature = encodePaymentSignatureHeader(sdkPayload);
     const signed = { ...headers, ...fixtureRetryHeaders, "PAYMENT-SIGNATURE": signature };
@@ -488,6 +589,7 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     assert.equal(retryQuote.error, "fixture_signature_refused");
     assert.ok(JSON.parse(challenged.body).extensions.bazaar.info.input);
     assert.deepEqual(retryQuote.accepts, quote.accepts);
+    assert.deepEqual(validatePaymentRequiredHeader(challenged.headers["payment-required"]), { valid: true, errors: [] });
     await assertSignedOffer(retryQuote);
     assert.equal(verified.length, before + 1);
     assertVerifiedPayment(verified.at(-1).paymentPayload, sdkPayload, legacy, quote);
@@ -626,7 +728,7 @@ test("the common HTTP writer refuses an oversized required quote and serves the 
   ]);
 });
 
-test("every published paid example produces a bounded unpaid offer", { timeout: 75_000 }, async (t) => {
+test("published examples give bounded header-only discovery or an uncharged budget refusal", { timeout: 75_000 }, async (t) => {
   for (const [profile, signing] of [
     ["both extensions", { builderCode: "b".repeat(32), receiptSigning: true }],
     ["builder code", { builderCode: "b".repeat(32), receiptSigning: false }],
@@ -673,6 +775,20 @@ test("every published paid example produces a bounded unpaid offer", { timeout: 
             profile, name, target: route, status: response.status, bytes: raw.length, aiohttp: python[index],
             ...(response.status !== 402 ? { code: body.code ?? body.error, charged: body.charged } : {}),
           }));
+          if (response.status === 503) {
+            assert.ok(possibleBudgetRefusals[profile].has(name), `unexpected budget refusal: ${name}`);
+            assert.equal(body.code, "payment_offer_header_budget");
+            assert.equal(body.charged, false);
+            assert.equal(response.headers["cache-control"], "no-store");
+            assert.equal(response.headers["payment-required"], undefined);
+            assert.equal(response.headers["www-authenticate"], undefined);
+            assert.match(raw.toString(), /^HTTP\/1\.1 503 /);
+            assert.ok(raw.length + 192 < httpQuoteBudget);
+            if (python[index]) assert.deepEqual(python[index], {
+              status: 503, code: body.code, charged: false, paymentHeaders: 0,
+            });
+            return;
+          }
           assert.equal(response.status, 402);
           const { value, ...wire } = summarizeQuoteHeaders(raw);
           assert.equal(value, response.headers["payment-required"]);
@@ -680,6 +796,9 @@ test("every published paid example produces a bounded unpaid offer", { timeout: 
           assert.ok(wire.headerBlockBytes + 192 < httpQuoteBudget, `${wire.headerBlockBytes} bytes before ingress`);
           if (python[index]) assert.deepEqual(python[index], wire);
           const quote = JSON.parse(Buffer.from(value, "base64"));
+          assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
+          assert.equal(quote.extensions.bazaar.info.input.method, item.request.method);
+          assertRequestProjection(quote.extensions.bazaar, body.extensions.bazaar);
           assert.equal(new URL(quote.resource.url, publicOrigin).href, url.href);
           if (url.pathname === audit) assert.equal(body.resource.description, item.resource.description);
           assert.equal(quote.accepts.length, item.accepts.length);
@@ -760,9 +879,9 @@ test("every published paid example produces a bounded unpaid offer", { timeout: 
             }
           }
 
-          const longAudit = new URL(auditUrl);
-          longAudit.searchParams.set("requiredPaths", "decision,offers,receipts,parity,canonicalUrls,findings");
-          for (const [route, options] of [[longAudit.pathname + longAudit.search], [batchRoute, batchRequest]]) {
+          const smallerAudit = resource(audit, { origin: publicOrigin, route: preflight, requiredPaths: "decision,offers" });
+          const opportunity = resource("/work/opportunity-preflight", { rewardUsd: 10, hours: 1, hourlyCostUsd: 2 });
+          for (const [route, options] of [[smallerAudit], [opportunity], [batchRoute, batchRequest]]) {
             const recovered = await request(base, route, headers, options);
             assert.equal(recovered.status, 402);
             const wire = summarizeQuoteHeaders(await receiveHeaderBlock(base, route, publicHost, { origin: browserOrigin }, options));

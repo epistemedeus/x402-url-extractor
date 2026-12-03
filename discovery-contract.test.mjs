@@ -31,7 +31,7 @@ test("Bazaar and the request projection reject omission of required query input"
     output: { example: { ok: true } },
     outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
   });
-  bazaar.info.input.method = "GET";
+  assert.equal(bazaar.info.input.method, "GET");
   assert.equal(validatesWithQuery(bazaar, undefined), false, "omitting the entire query must fail");
   assert.equal(validatesWithQuery(bazaar, {}), false);
   assert.equal(validatesWithQuery(bazaar, { limit: 2 }), false);

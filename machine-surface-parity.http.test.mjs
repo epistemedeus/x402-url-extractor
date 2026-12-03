@@ -204,8 +204,8 @@ async function readUnpaidChallenge(base, item) {
   const response = await fetch(target, init);
   assert.equal(response.status, 402, `${method} ${declared.pathname} ${response.status}`);
   const encoded = response.headers.get("payment-required");
-  if (encoded) return JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
-  return response.json();
+  assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: true, errors: [] });
+  return { challenge: decodePaymentRequiredHeader(encoded), legacy: await response.json() };
 }
 
 test("NoHumans proof refuses missing, malformed, multiline and expired configuration", () => {
@@ -634,19 +634,27 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     assert.equal(item.resource.serviceName, "SameDayDesk");
     assert.equal(item.resource.iconUrl, "https://samedaydesk.com/favicon.svg");
     assert.ok(Array.isArray(item.resource.tags) && item.resource.tags.length > 0);
-    const challenge = await readUnpaidChallenge(base, item);
+    const { challenge, legacy } = await readUnpaidChallenge(base, item);
     assert.equal(challenge.x402Version, 2);
-    assert.ok(
-      Array.from(challenge.resource.description).length <= CDP_RESOURCE_DESCRIPTION_MAX_CODE_POINTS,
-      `${item.resource.routeTemplate} exceeds the live CDP resource-description boundary`,
-    );
+    const { description, iconUrl } = challenge.resource;
+    if (description === undefined || iconUrl === undefined) {
+      assert.equal(legacy.resource.url, challenge.resource.url);
+      assert.equal(legacy.resource.description, item.resource.description);
+      assert.equal(legacy.resource.iconUrl, item.resource.iconUrl);
+    }
+    if (description !== undefined) {
+      assert.ok(
+        Array.from(description).length <= CDP_RESOURCE_DESCRIPTION_MAX_CODE_POINTS,
+        `${item.resource.routeTemplate} exceeds the live CDP resource-description boundary`,
+      );
+    }
     const challengeUrl = new URL(challenge.resource.url, base);
     const manifestUrl = new URL(item.resource.url);
     assert.equal(`${challengeUrl.pathname}${challengeUrl.search}`, `${manifestUrl.pathname}${manifestUrl.search}`);
     assert.equal(challenge.resource.mimeType, item.resource.mimeType);
     assert.equal(challenge.resource.serviceName, item.resource.serviceName);
     assert.deepEqual(challenge.resource.tags, item.resource.tags);
-    assert.equal(challenge.resource.iconUrl, item.resource.iconUrl);
+    if (iconUrl !== undefined) assert.equal(iconUrl, item.resource.iconUrl);
     assertPortableSchemaPatterns(challenge.extensions?.bazaar?.schema, `${item.resource.routeTemplate}.bazaar.schema`);
     assert.deepEqual(
       challenge.accepts.map(exactPaymentTerm).sort((left, right) => left.network.localeCompare(right.network)),
