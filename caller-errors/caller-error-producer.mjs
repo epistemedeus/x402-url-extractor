@@ -3,6 +3,10 @@ import {
   CALLER_ERROR_VERSION, callerErrorBucket, callerErrorSites, callerErrorSurfaces,
 } from "./caller-error-catalog.mjs";
 
+export function isPilotQa(value) {
+  return typeof value === "string" && ["1", "true", "yes"].includes(value.trim().toLowerCase());
+}
+
 export function operatorProbe(value, expected) {
   return typeof expected === "string" && /^[A-Za-z0-9_-]{43}$/.test(expected)
     && typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value)
@@ -26,7 +30,7 @@ export function callerErrorWriter(site, env = process.env, fetcher = fetch, onFa
   if (!callerErrorSites.includes(site)) throw new Error("caller_error_site");
   const { COMMONS_CALLER_ERRORS_KEY: key, COMMONS_CALLER_ERRORS_QA_KEY: qa } = env;
   if (!key) return undefined;
-  if (!operatorProbe(key, key) || !operatorProbe(qa, qa) || key === qa) {
+  if (!operatorProbe(key, key) || (qa !== undefined && (!operatorProbe(qa, qa) || key === qa))) {
     onFailure("configuration");
     return undefined;
   }

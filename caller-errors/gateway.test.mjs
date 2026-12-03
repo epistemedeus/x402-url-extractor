@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gatewayMcpQuoteHelp, gatewayQuoteHelp } from "./gateway.mjs";
+import { appendGatewayHelpLink, gatewayMcpQuoteHelp, gatewayQuoteHelp } from "./gateway.mjs";
 
 const payment = {
   x402Version: 2,
@@ -17,7 +17,7 @@ test("help travels in the quote body while payment fields remain identical", () 
   assert.deepEqual({ type, title, status }, { type: "about:blank", title: "Payment Required", status: 402 });
   assert.deepEqual(legacy, payment);
   assert.ok(detail.includes(help.fix) && detail.includes(help.url));
-  assert.deepEqual(response.headers, { ...headers, "Content-Type": "application/problem+json" });
+  assert.deepEqual(response.headers, headers);
   assert.deepEqual(JSON.parse(JSON.stringify(gatewayMcpQuoteHelp(payment))), { ...payment, help });
 });
 
@@ -30,4 +30,26 @@ test("credential recovery keeps the original typed refusal and charge state", ()
   assert.equal(response.body.charged, false);
   assert.ok(response.body.detail.startsWith(original.body.detail));
   assert.equal(response.headers["PAYMENT-REQUIRED"], original.headers["PAYMENT-REQUIRED"]);
+});
+
+test("the optional help link only fits a complete written quote with room to spare", () => {
+  const projection = gatewayQuoteHelp({ status: 402, headers, body: payment });
+  const body = JSON.stringify(projection.body);
+  for (const [size, expected] of [[5100, true], [6100, false]]) {
+    const fields = { ...projection.headers, "x-fixture-padding": "x".repeat(size) };
+    const response = {
+      statusCode: 402,
+      headersSent: false,
+      getHeader: name => fields[name],
+      getHeaders: () => fields,
+      setHeader: (name, value) => { fields[name] = value; },
+      append: (name, value) => { fields[name] = value; },
+      end: chunk => chunk,
+    };
+    appendGatewayHelpLink({}, response, () => {});
+    assert.equal(response.end(body), body);
+    assert.equal(Boolean(fields.Link), expected);
+    assert.equal(fields["Content-Type"], expected ? "application/problem+json" : "application/json");
+    assert.equal(fields["PAYMENT-REQUIRED"], headers["PAYMENT-REQUIRED"]);
+  }
 });

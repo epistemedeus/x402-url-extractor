@@ -378,7 +378,7 @@ function httpRouteToolHandler(tool, baseUrl) {
   return async (_args, extra) => {
     const request = mcpHttpRequestAls.getStore();
     const refuse = (result) => {
-      void recordGatewayMcpRefusal(request?.headers?.["commons-qa"]);
+      void recordGatewayMcpRefusal(request?.headers?.["x-pilot-qa"], request?.headers?.["commons-qa"]);
       return result;
     };
     let requestPath = route.path;
