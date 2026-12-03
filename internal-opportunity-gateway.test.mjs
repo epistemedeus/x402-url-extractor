@@ -177,6 +177,22 @@ test("unauthorized payment-offer delivery still reaches the ordinary Base gate",
   assert.equal(res.body, null);
 });
 
+test("an array or padded intent in an internal request is not a single exact value", async () => {
+  const handler = createInternalPaymentOfferPreflightHandler({
+    token: TOKEN,
+    paymentOfferPreflight: async () => assert.fail("ambiguous intent must not run free work"),
+  });
+  for (const value of [["required"], " required", "required "]) {
+    const response = responseRecorder();
+    await handler({
+      headers: { "x-samedaydesk-internal": TOKEN, "X-SameDayDesk-Owner-Payment": value },
+      query: {},
+    }, response, () => assert.fail("ambiguous intent must not reach the paid route"));
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.body.code, "invalid_owner_payment_intent");
+  }
+});
+
 test("authorized payment-offer errors preserve a bounded target-payment boundary", async () => {
   const error = new Error("target challenge was malformed");
   error.code = "invalid_challenge";
