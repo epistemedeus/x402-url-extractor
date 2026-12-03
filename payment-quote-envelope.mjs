@@ -2,6 +2,7 @@ import { STATUS_CODES } from "node:http";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
+import { getDiscoveryHeaderOutputSchema, getDiscoveryHeaderOutputSchemaForInput } from "./discovery-contract.mjs";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
@@ -14,8 +15,13 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
   "/distribution/agent-discoverability-audit": "Audit one public service across x402 and MPP catalogs.",
   "/commerce/settlement-proof": "Verify a Base USDC settlement against the chain receipt.",
   "/chain/solana-transaction-receipt": "Verify one Solana transaction against its chain receipt.",
-  "/commerce/seller-integrity-audit": "Audit one seller route's x402 and MPP payment terms.",
-  "/distribution/agent-surface-budget-audit": "Measure one public service's MCP and OpenAPI discovery budget.",
+  "/commerce/seller-integrity-audit": "Audit seller payment terms.",
+  "/distribution/agent-surface-budget-audit": "Audit MCP and OpenAPI size.",
+  "/chain/transaction-receipt": "Read a Base or Ethereum receipt.",
+  "/commerce/contract-qualified-search": "Find APIs by response contract.",
+  "/enrich": "Read public company and domain data.",
+  "/deep-audit": "Audit a site's AI search readiness.",
+  "/read": "Read a web page as Markdown.",
 });
 // Keep room for Node's automatic headers and the gateway ingress fields.
 // The public discovery probe observed 142 bytes added by the edge alone.
@@ -70,16 +76,28 @@ function keepRequiredFields(input, inputSchema, container) {
   };
 }
 
-function compactInput(input, inputSchema) {
+function compactInput(input, inputSchema, { preserveEnum = false } = {}) {
   for (const key of ["type", "method", "bodyType"]) {
     const field = inputSchema.properties?.[key];
     if (typeof input[key] === "string" && field
         && (field.type === undefined || field.type === "string")
         && Object.keys(field).every(name => ["type", "const", "enum"].includes(name))
         && ((field.const === input[key] && field.enum === undefined)
-          || (field.const === undefined && Array.isArray(field.enum) && field.enum.includes(input[key])))) {
+          || (field.const === undefined && Array.isArray(field.enum)
+            && (!preserveEnum || field.enum.length === 1) && field.enum.includes(input[key])))) {
       inputSchema.properties[key] = { const: input[key] };
     }
+  }
+}
+
+function omitOptionalInputExamples(input, inputSchema) {
+  for (const container of ["queryParams", "body"]) {
+    const example = input[container];
+    const schema = inputSchema.properties?.[container];
+    if (!example || Array.isArray(example) || typeof example !== "object"
+        || schema?.type !== "object" || !Array.isArray(schema.required)
+        || Object.keys(schema).some(key => !FIELD_SCHEMA_KEYS.has(key))) continue;
+    input[container] = Object.fromEntries(schema.required.map(key => [key, example[key]]));
   }
 }
 
@@ -87,9 +105,7 @@ function optional(schema, field) {
   return schema.required === undefined || (Array.isArray(schema.required) && !schema.required.includes(field));
 }
 
-// The producer and retry validator both use these exact projections of the
-// advertised declaration. The JSON body keeps the full request and response.
-export function* compactQuoteBazaar(bazaar) {
+function* legacyCompactQuoteBazaar(bazaar) {
   const inputSchema = bazaar?.schema?.properties?.input;
   if (bazaar?.info?.input?.type !== "http" || !inputSchema?.properties) return;
 
@@ -113,6 +129,25 @@ export function* compactQuoteBazaar(bazaar) {
     keepRequiredFields(minimal.info.input, minimal.schema.properties.input, container);
   }
   yield minimal;
+}
+
+// The retry validator matches the exact server-owned info from either
+// header projection. The legacy JSON body retains the full declaration.
+export function* compactQuoteBazaar(bazaar) {
+  const outputSchema = getDiscoveryHeaderOutputSchemaForInput(bazaar?.info?.input);
+  const typed = outputSchema && typedQuoteBazaar(bazaar, outputSchema);
+  if (typed && validBazaar(typed)) yield typed;
+  yield* legacyCompactQuoteBazaar(bazaar);
+}
+
+function typedQuoteBazaar(bazaar, outputSchema) {
+  if (!bazaar.info?.output || !bazaar.schema?.properties?.output?.properties) return;
+  const schema = omitSchemaDescriptions(bazaar.schema);
+  const info = { ...bazaar.info, input: { ...bazaar.info.input }, output: { type: "json" } };
+  compactInput(info.input, schema.properties.input, { preserveEnum: true });
+  omitOptionalInputExamples(info.input, schema.properties.input);
+  schema.properties.output.properties.example = outputSchema;
+  return { ...bazaar, info, schema };
 }
 
 function validBazaar(bazaar) {
@@ -149,9 +184,19 @@ export function capPaymentQuoteEnvelope(req, res, next) {
   const send = res.end;
   const setHeader = res.setHeader;
   res.end = function endPaymentQuote(chunk, encoding, callback) {
-    if (this.statusCode !== 402 || this.headersSent || fitsHttp1Quote(this)) {
+    if (this.statusCode !== 402 || this.headersSent) {
       return send.apply(this, arguments);
     }
+    const path = req.path.toLowerCase().replace(/\/+$/, "");
+    // Keep the existing x402-only wire projection. The typed profile is for
+    // Gateway quotes where an MPP challenge shares the same HTTP budget.
+    const mppChallenge = this.getHeader("WWW-Authenticate");
+    const outputSchema = typeof mppChallenge === "string" && mppChallenge.startsWith("Payment ")
+      ? getDiscoveryHeaderOutputSchema(path, req.method)
+      : undefined;
+    const fitsOriginal = fitsHttp1Quote(this);
+    if (!outputSchema && fitsOriginal) return send.apply(this, arguments);
+
     const done = [callback, encoding, chunk].find(value => typeof value === "function");
     const encoded = this.getHeader(PAYMENT_REQUIRED);
     let quote;
@@ -164,21 +209,39 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       // An unreadable oversized quote follows the same unavailable response.
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
+    if (fitsOriginal && (!bazaar || bazaar.schema?.properties?.output?.properties?.example?.properties)) {
+      return send.apply(this, arguments);
+    }
     if (bazaar) {
-      const path = req.path.toLowerCase().replace(/\/+$/, "");
       const description = PAYMENT_QUOTE_DESCRIPTIONS[path];
       const projected = {
         ...quote,
         resource: description ? { ...quote.resource, description } : quote.resource,
         extensions: { ...paymentExtensions, bazaar: { ...bazaar, schema: omitSchemaDescriptions(bazaar.schema) } },
       };
-      // Use the header setter before route adapters patch it to enrich terms.
-      setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(projected));
-      let fits = fitsHttp1Quote(this) && validBazaar(projected.extensions.bazaar);
+      // These display fields also appear in the full body and catalog.
+      const { description: _description, iconUrl: _icon, ...essentialResource } = projected.resource;
+      const typed = outputSchema && typedQuoteBazaar(bazaar, outputSchema);
+      let fits = false;
+      if (typed && validBazaar(typed)) {
+        const candidate = { ...projected, resource: essentialResource, extensions: { ...paymentExtensions, bazaar: typed } };
+        const etag = this.getHeader("ETag");
+        this.removeHeader("ETag");
+        setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
+        fits = fitsHttp1Quote(this);
+        if (!fits && etag !== undefined) setHeader.call(this, "ETag", etag);
+      }
+      if (!fits && fitsOriginal) {
+        setHeader.call(this, PAYMENT_REQUIRED, encoded);
+        return send.apply(this, arguments);
+      }
       if (!fits) {
-        // These presentation fields also appear in the full body and catalog.
-        const { description: _description, iconUrl: _icon, ...essentialResource } = projected.resource;
-        for (const compact of compactQuoteBazaar(bazaar)) {
+        // Use the setter before route adapters patch it to enrich terms.
+        setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(projected));
+        fits = fitsHttp1Quote(this) && validBazaar(projected.extensions.bazaar);
+      }
+      if (!fits) {
+        for (const compact of legacyCompactQuoteBazaar(bazaar)) {
           const candidate = { ...projected, extensions: { ...paymentExtensions, bazaar: compact } };
           setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
           fits = fitsHttp1Quote(this);

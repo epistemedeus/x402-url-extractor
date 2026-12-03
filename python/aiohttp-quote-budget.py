@@ -20,7 +20,8 @@ async def main(base, routes):
     responses = []
     host = os.environ.get("AIOHTTP_QUOTE_HOST")
     origin = os.environ.get("AIOHTTP_QUOTE_ORIGIN")
-    headers = {"accept-encoding": "identity", "connection": "close"}
+    headers = {"accept-encoding": "identity", "connection": "close",
+               "user-agent": "SameDayDesk-Pilot-QA/1.0", "x-pilot-qa": "1"}
     if host:
         headers.update({"host": host, "x-forwarded-proto": "https"})
     if origin:
@@ -31,7 +32,7 @@ async def main(base, routes):
             route = request["route"]
             method = request.get("method", "GET")
             body = request.get("body")
-            if not route.startswith("/") or method not in ("GET", "POST"):
+            if not route.startswith("/") or method not in ("GET", "HEAD", "POST"):
                 raise ValueError("expected an absolute request path")
             url = URL(base + route, encoded=True)
             try:
