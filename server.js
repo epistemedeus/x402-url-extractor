@@ -328,7 +328,7 @@ import {
 } from "./directory-verification.mjs";
 import { renderGatewayLanding, wantsGatewayHtml } from "./gateway-landing.mjs";
 import { createBrowserAgentCorsMiddleware, declarePaidBrowserCors } from "./gateway-cors.mjs";
-import { capPaymentQuoteEnvelope } from "./payment-quote-envelope.mjs";
+import { capPaymentQuoteEnvelope, PAYMENT_QUOTE_DESCRIPTIONS } from "./payment-quote-envelope.mjs";
 import { bindDeclaredHttpRoute, decorateMcpTool, listMcpToolMetadata } from "./mcp-tool-metadata.mjs";
 import { BUYER_POLICY_REFERENCE } from "./buyer-policy-reference.mjs";
 import {
@@ -1141,7 +1141,6 @@ const STATEFUL_WALLET_POLICY_CONTRACT = statefulWalletPolicyConformanceContract(
   priceAtomicUsdc: priceToAtomic(STATEFUL_WALLET_POLICY_CONFORMANCE_PRICE),
 });
 const PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES = 288;
-const PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION = "Compare payment offers and response readiness for one HTTPS URL.";
 const PAYMENT_OFFER_PREFLIGHT_QUERY_DESCRIPTION = `Exact public HTTPS GET route to inspect without credentials or payment. The encoded preflight request target (path and query) is limited to ${PAYMENT_OFFER_PREFLIGHT_REQUEST_TARGET_BYTES} bytes. Use POST ${PAYMENT_OFFER_PREFLIGHT_PATH} with a JSON url for longer targets.`;
 const PAYMENT_OFFER_PREFLIGHT_QUOTE_FIELDS = { decision: true, offers: ["protocol", "network", "amountAtomic", "valid"] };
 const PAYMENT_OFFER_PREFLIGHT_OUTPUT_EXAMPLE = {
@@ -1284,8 +1283,7 @@ const mppDualStack = createMppDualStack({
       const path = new URL(resource.url).pathname;
       return {
         amount: atomicUsdcToDisplay(resource.amount),
-        description: path === PAYMENT_OFFER_PREFLIGHT_PATH
-          ? PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION : resource.description,
+        description: PAYMENT_QUOTE_DESCRIPTIONS[path] ?? resource.description,
         method: resource.method || "GET",
         path,
         ...(path === EXTRACT_BATCH_PATH ? { bindRequestBody: true } : {}),
@@ -1299,7 +1297,7 @@ const mppDualStack = createMppDualStack({
     },
     {
       amount: atomicUsdcToDisplay(RESOURCES[13].amount),
-      description: PAYMENT_OFFER_PREFLIGHT_MPP_DESCRIPTION,
+      description: PAYMENT_QUOTE_DESCRIPTIONS[PAYMENT_OFFER_PREFLIGHT_PATH],
       method: "POST",
       path: PAYMENT_OFFER_PREFLIGHT_PATH,
     },

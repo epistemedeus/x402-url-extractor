@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -32,6 +33,7 @@ const zeroSignature = `0x${"00".repeat(65)}`;
 const retryBudget = 7900;
 const httpQuoteBudget = 6500;
 const browserOrigin = "https://browser.example";
+const fixtureMppSecret = "local-quote-budget-fixture-only-32chars";
 // Deterministic test-only issuer. The merchant never sends a signed payment.
 const fixtureTime = Date.now();
 const fixtureIssuerKey = `0x${"11".repeat(32)}`;
@@ -116,7 +118,7 @@ function requestBytes(route, headers, method = "GET") {
   return Buffer.byteLength([`${method} ${route} HTTP/1.1`, ...lines, "", ""].join("\r\n"));
 }
 
-async function mount(t, { dualRail = false, builderCode = "bc_a", receiptSigning = true } = {}) {
+async function mount(t, { dualRail = false, builderCode = "bc_a", receiptSigning = true, fullCatalog = false } = {}) {
   const verified = [];
   const unexpected = [];
   const facilitator = createServer(async (req, res) => {
@@ -161,8 +163,9 @@ async function mount(t, { dualRail = false, builderCode = "bc_a", receiptSigning
     "--import", "./careers-board.fetch-hook.mjs", "server.js",
   ], { cwd, env: {
     PATH: process.env.PATH, NODE_ENV: "test", PORT: String(port), PUBLIC_URL: publicOrigin,
-    X402_BUILDER_CODE: builderCode, RECEIPT_SIGNING_PRIVATE_KEY: receiptSigning ? fixtureIssuerKey : "", MPP_SECRET_KEY: dualRail ? "local-quote-budget-fixture-only-32chars" : "",
+    X402_BUILDER_CODE: builderCode, RECEIPT_SIGNING_PRIVATE_KEY: receiptSigning ? fixtureIssuerKey : "", MPP_SECRET_KEY: dualRail ? fixtureMppSecret : "",
     CIRCLE_GATEWAY_ENABLED: String(dualRail), CIRCLE_GATEWAY_FACILITATOR_URL: fixture,
+    ...(fullCatalog ? { EXTRACT_BATCH_ENABLED: "1", LOCKFILE_PIN_DELTA_ENABLED: "1" } : {}),
     CAREERS_BOARD_SCENARIO_FILE: careersScenario,
     FACILITATOR: "xpay", FACILITATOR_URL: fixture, RECOVERY_FIXTURE_URL: fixture, COMMERCE_DATA_DIR: dir,
     COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000", RECOVERY_CLOCK_MS: String(fixtureTime),
@@ -619,4 +622,151 @@ test("the common HTTP writer refuses an oversized required quote and serves the 
     { status: 503, code: "payment_offer_header_budget", charged: false, paymentHeaders: 0 },
     recovered,
   ]);
+});
+
+test("every published paid example produces a bounded unpaid offer", { timeout: 75_000 }, async (t) => {
+  for (const [profile, signing] of [
+    ["both extensions", { builderCode: "b".repeat(32), receiptSigning: true }],
+    ["builder code", { builderCode: "b".repeat(32), receiptSigning: false }],
+    ["signed offer", { builderCode: "", receiptSigning: true }],
+  ]) {
+    await t.test(profile, async (testProfile) => {
+      const { base, verified } = await mount(testProfile, { dualRail: true, fullCatalog: true, ...signing });
+      const headers = merchantHeaders(publicHost);
+      const discovery = await request(base, "/.well-known/x402", headers);
+      assert.equal(discovery.status, 200);
+      const manifest = JSON.parse(discovery.body);
+      assert.equal(manifest.x402Version, 2);
+      const publishedPaths = new Set(manifest.items.map(item => item.resource.routeTemplate));
+      for (const required of [audit, preflight, circlePreflight, "/extract/batch", "/lockfile-pin-delta"]) {
+        assert.ok(publishedPaths.has(required), required);
+      }
+      const cases = manifest.items.map((item) => {
+        const operation = item.request;
+        assert.ok(item.accepts.length > 0);
+        assert.ok(operation.example);
+        assert.equal(operation.method, operation.example.method);
+        const url = new URL(operation.exampleUrl ?? operation.url);
+        assert.equal(url.origin, publicOrigin);
+        assert.equal(url.pathname, item.resource.routeTemplate);
+        assert.equal(url.hash, "");
+        if (operation.method === "GET") {
+          assert.equal(url.href, item.resource.url);
+          assert.ok(operation.exampleUrl, url.pathname);
+        } else {
+          assert.equal(operation.method, "POST");
+          assert.equal(operation.example.bodyType, "json");
+          assert.ok(Object.keys(operation.example.body).length > 0);
+        }
+        const options = operation.method === "POST" ? { method: "POST", body: JSON.stringify(operation.example.body) } : undefined;
+        return [`${operation.method} ${url.pathname}`, url.pathname + url.search, item, options, url];
+      });
+      const python = await pythonQuotes(base, publicHost, cases);
+      for (const [index, [name, route, item, options, url]] of cases.entries()) {
+        await testProfile.test(name, async (example) => {
+          const response = await request(base, route, headers, { ...options, maxHeaderSize: 8192 });
+          const raw = await receiveHeaderBlock(base, route, publicHost, { origin: browserOrigin }, options);
+          const body = JSON.parse(response.body);
+          example.diagnostic(JSON.stringify({
+            profile, name, target: route, status: response.status, bytes: raw.length, aiohttp: python[index],
+            ...(response.status !== 402 ? { code: body.code ?? body.error, charged: body.charged } : {}),
+          }));
+          assert.equal(response.status, 402);
+          const { value, ...wire } = summarizeQuoteHeaders(raw);
+          assert.equal(value, response.headers["payment-required"]);
+          // Independent mounted-wire check with more than the measured ingress overhead.
+          assert.ok(wire.headerBlockBytes + 192 < httpQuoteBudget, `${wire.headerBlockBytes} bytes before ingress`);
+          if (python[index]) assert.deepEqual(python[index], wire);
+          const quote = JSON.parse(Buffer.from(value, "base64"));
+          assert.equal(new URL(quote.resource.url, publicOrigin).href, url.href);
+          if (url.pathname === audit) assert.equal(body.resource.description, item.resource.description);
+          assert.equal(quote.accepts.length, item.accepts.length);
+          for (const [offerIndex, offer] of quote.accepts.entries()) {
+            const advertised = item.accepts[offerIndex];
+            for (const term of ["scheme", "network", "amount", "asset", "payTo"]) {
+              assert.equal(offer[term], advertised[term], term);
+            }
+          }
+          const actualMpp = response.headers["www-authenticate"];
+          const mppExpected = item.identity?.supportedRails.includes("mpp") ?? false;
+          if (!item.identity) assert.equal(url.pathname, circlePreflight);
+          assert.equal(Boolean(actualMpp), mppExpected);
+          if (actualMpp) {
+            const challenge = Challenge.deserialize(actualMpp);
+            assert.equal(challenge.request.amount, quote.accepts[0].amount);
+            assert.equal(challenge.request.recipient.toLowerCase(), quote.accepts[0].payTo.toLowerCase());
+            const canonical = new URL(url);
+            canonical.searchParams.sort();
+            const scope = `${item.request.method} ${canonical.pathname}${canonical.search}`;
+            const bodyBinding = url.pathname === "/extract/batch"
+              ? `;body-sha256=${createHash("sha256").update(options.body).digest("hex")}`
+              : "";
+            assert.equal(Challenge.verify(challenge, { secretKey: fixtureMppSecret }), true);
+            const signedScope = JSON.parse(Buffer.from(challenge.opaque, "base64url"));
+            assert.equal(signedScope._mppx_scope, scope + bodyBinding);
+          }
+          assert.equal(quote.extensions["builder-code"]?.info?.a, signing.builderCode || undefined);
+          assert.equal(Boolean(quote.extensions["offer-receipt"]), signing.receiptSigning);
+          if (signing.receiptSigning) await assertSignedOffer(quote);
+
+          assert.equal(response.headers["access-control-allow-origin"], "*");
+          assert.equal(response.headers["access-control-allow-credentials"], undefined);
+          const exposed = response.headers["access-control-expose-headers"].toLowerCase().split(/,\s*/);
+          for (const header of ["payment-required", "payment-response"]) assert.ok(exposed.includes(header));
+          const preflight = await request(base, route, {
+            ...headers,
+            "access-control-request-method": item.request.method,
+            "access-control-request-headers": "payment-signature,content-type,authorization",
+          }, { method: "OPTIONS" });
+          assert.equal(preflight.status, 204);
+          assert.equal(preflight.body, "");
+          assert.equal(preflight.headers["payment-required"], undefined);
+          assert.equal(preflight.headers["www-authenticate"], undefined);
+          assert.equal(preflight.headers["access-control-allow-credentials"], undefined);
+          const allowedHeaders = preflight.headers["access-control-allow-headers"].toLowerCase().split(/,\s*/);
+          for (const header of ["payment-signature", "content-type", "authorization"]) assert.ok(allowedHeaders.includes(header));
+          assert.ok(preflight.headers["access-control-allow-methods"].split(/,\s*/).includes(item.request.method));
+        });
+      }
+      if (signing.builderCode && signing.receiptSigning) {
+        await testProfile.test("manifest requests refuse invalid variants and recover with valid input", async () => {
+          const [, auditRoute, , , auditUrl] = cases.find(([, , , , url]) => url.pathname === audit);
+          const [, batchRoute, , batchRequest] = cases.find(([, , , , url]) => url.pathname === "/extract/batch");
+          const invalidAudit = new URL(auditUrl);
+          invalidAudit.searchParams.set("origin", "http://example.com");
+          const longTarget = `https://example.com/${"é".repeat(80)}`;
+          const oversizedPreflight = resource(preflight, { url: longTarget });
+          const invalidRequests = [
+            ["bad seller origin", invalidAudit.pathname + invalidAudit.search, undefined, undefined, 400],
+            ["oversized encoded target", oversizedPreflight, undefined, undefined, 400],
+            ["missing batch URLs", batchRoute, undefined, { method: "POST", body: "{}" }, 400],
+            ["unsupported seller method", auditRoute, undefined, { method: "POST", body: "{}" }, 405],
+          ];
+          const pythonRefusals = await pythonQuotes(base, publicHost, invalidRequests);
+          for (const [index, [name, route, , options, status]] of invalidRequests.entries()) {
+            const receipt = await request(base, route, headers, options);
+            assert.equal(receipt.status, status, name);
+            assert.equal(JSON.parse(receipt.body).charged, false, name);
+            assert.equal(receipt.headers["payment-required"], undefined, name);
+            assert.equal(receipt.headers["www-authenticate"], undefined, name);
+            if (pythonRefusals[index]) {
+              assert.equal(pythonRefusals[index].status, status, name);
+              assert.equal(pythonRefusals[index].charged, false, name);
+              assert.equal(pythonRefusals[index].paymentHeaders, 0, name);
+            }
+          }
+
+          const longAudit = new URL(auditUrl);
+          longAudit.searchParams.set("requiredPaths", "decision,offers,receipts,parity,canonicalUrls,findings");
+          for (const [route, options] of [[longAudit.pathname + longAudit.search], [batchRoute, batchRequest]]) {
+            const recovered = await request(base, route, headers, options);
+            assert.equal(recovered.status, 402);
+            const wire = summarizeQuoteHeaders(await receiveHeaderBlock(base, route, publicHost, { origin: browserOrigin }, options));
+            assert.ok(wire.headerBlockBytes + 192 < httpQuoteBudget);
+          }
+        });
+      }
+      assert.deepEqual(verified, []);
+    });
+  }
 });
