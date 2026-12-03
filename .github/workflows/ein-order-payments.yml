@@ -1,0 +1,26 @@
+name: EIN order payment contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ein-order-payments.yml'
+      - 'order-payments/**'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  fixture-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test order-payments/ein-discovery.test.mjs order-payments/checkout.test.mjs payment-quote-envelope.test.mjs
+      - run: npm run build
