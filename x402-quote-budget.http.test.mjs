@@ -510,12 +510,14 @@ test("seller audit CORS exposes paid response headers and handles unpaid OPTIONS
   const preflight = await request(base, route, {
     ...merchantHeaders(publicHost), origin,
     "access-control-request-method": "GET",
-    "access-control-request-headers": "payment-signature,content-type,authorization",
+    "access-control-request-headers": "payment-signature, payment-required, payment-response",
   }, { method: "OPTIONS" });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.body, "");
   const allow = preflight.headers["access-control-allow-headers"].toLowerCase().split(/,\s*/);
-  for (const name of ["payment-signature", "content-type", "authorization"]) assert.ok(allow.includes(name), name);
+  for (const name of ["payment-signature", "payment-required", "payment-response", "content-type", "authorization"]) {
+    assert.ok(allow.includes(name), name);
+  }
   assert.equal(preflight.headers["access-control-allow-origin"], "*");
   assert.equal(preflight.headers["access-control-allow-credentials"], undefined);
   const credentials = { ...merchantHeaders(publicHost), origin, "X-PAYMENT": "unusable-legacy-value" };
@@ -716,7 +718,7 @@ test("every published paid example produces a bounded unpaid offer", { timeout: 
           const preflight = await request(base, route, {
             ...headers,
             "access-control-request-method": item.request.method,
-            "access-control-request-headers": "payment-signature,content-type,authorization",
+            "access-control-request-headers": "payment-signature, payment-required, payment-response",
           }, { method: "OPTIONS" });
           assert.equal(preflight.status, 204);
           assert.equal(preflight.body, "");
@@ -724,7 +726,9 @@ test("every published paid example produces a bounded unpaid offer", { timeout: 
           assert.equal(preflight.headers["www-authenticate"], undefined);
           assert.equal(preflight.headers["access-control-allow-credentials"], undefined);
           const allowedHeaders = preflight.headers["access-control-allow-headers"].toLowerCase().split(/,\s*/);
-          for (const header of ["payment-signature", "content-type", "authorization"]) assert.ok(allowedHeaders.includes(header));
+          for (const header of ["payment-signature", "payment-required", "payment-response", "content-type", "authorization", "idempotency-key"]) {
+            assert.ok(allowedHeaders.includes(header), header);
+          }
           assert.ok(preflight.headers["access-control-allow-methods"].split(/,\s*/).includes(item.request.method));
         });
       }

@@ -17,9 +17,13 @@ import {
   BROWSER_AGENT_CORS_PATHS,
   GATEWAY_PAYMENT_EXPOSE_HEADERS,
   browserAgentCorsMiddleware,
+  createBrowserAgentCorsMiddleware,
   createBrowserAgentCorsPolicy,
+  declarePaidBrowserCors,
   isBrowserAgentCorsPath,
 } from "./gateway-cors.mjs";
+
+const PAID_PREFLIGHT_ALLOW_HEADERS = "content-type, payment-signature, x-payment, x-payment-signature, authorization, idempotency-key, payment-required, payment-response";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 
@@ -76,6 +80,76 @@ test("seeded credentialed wildcard is rejected", () => {
   assert.equal(policy.maxAge, "86400");
   for (const name of ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-PAYMENT-RESPONSE"]) {
     assert.equal(policy.exposeHeaders.includes(name), true, name);
+  }
+});
+
+test("paid OPTIONS preflight allows payment-signature, payment-required, and payment-response", async () => {
+  const document = {
+    paths: {
+      "/extract": { get: { operationId: "getExtract", responses: { "200": {}, "402": {} } } },
+      "/extract/batch": { post: { operationId: "postExtractBatch", responses: { "200": {}, "402": {} } } },
+    },
+  };
+  const routes = declarePaidBrowserCors(document);
+  assert.equal(routes.get("/extract"), "GET, HEAD, OPTIONS");
+  assert.equal(routes.get("/extract/batch"), "POST, OPTIONS");
+
+  const app = express();
+  app.use(createBrowserAgentCorsMiddleware({ paidMethods: (path) => routes.get(path) }));
+  app.use((_req, res) => res.status(402).end());
+  const server = await listen(app);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const requested = "payment-signature, payment-required, payment-response";
+    const preflight = await fetch(`${base}/extract?url=https%3A%2F%2Fexample.com`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://browser.example",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": requested,
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(await preflight.text(), "");
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), null);
+    assert.equal(preflight.headers.get("access-control-allow-methods"), "GET, HEAD, OPTIONS");
+    assert.equal(preflight.headers.get("access-control-max-age"), BROWSER_AGENT_CORS_MAX_AGE);
+    assert.equal(preflight.headers.get("access-control-expose-headers"), GATEWAY_PAYMENT_EXPOSE_HEADERS.join(", "));
+    const allow = preflight.headers.get("access-control-allow-headers");
+    assert.equal(allow, PAID_PREFLIGHT_ALLOW_HEADERS);
+    const names = allow.toLowerCase().split(/,\s*/);
+    for (const name of ["payment-signature", "payment-required", "payment-response"]) {
+      assert.equal(names.includes(name), true, `${name} missing from ${allow}`);
+    }
+
+    const batch = await fetch(`${base}/extract/batch`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://browser.example",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "payment-signature,payment-required,payment-response",
+      },
+    });
+    assert.equal(batch.status, 204);
+    assert.equal(await batch.text(), "");
+    assert.equal(batch.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+    assert.equal(batch.headers.get("access-control-allow-headers"), PAID_PREFLIGHT_ALLOW_HEADERS);
+
+    const discovery = await fetch(`${base}/openapi.json`, { method: "OPTIONS" });
+    assert.equal(discovery.status, 204);
+    assert.equal(discovery.headers.get("access-control-allow-headers"), BROWSER_AGENT_CORS_ALLOW_HEADERS);
+    assert.equal(discovery.headers.get("access-control-allow-methods"), BROWSER_AGENT_CORS_ALLOW_METHODS);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  for (const path of ["/extract", "/extract/batch"]) {
+    const options = document.paths[path].options.responses["204"];
+    assert.equal(options.description, "Unpaid browser preflight");
+    assert.equal(options.headers["Access-Control-Allow-Headers"].schema.const, PAID_PREFLIGHT_ALLOW_HEADERS);
+    assert.equal(options.headers["Access-Control-Expose-Headers"].schema.const, GATEWAY_PAYMENT_EXPOSE_HEADERS.join(", "));
+    assert.equal(options.headers["Access-Control-Allow-Methods"].schema.const, routes.get(path));
   }
 });
 
@@ -262,12 +336,15 @@ test("live gateway preflight, discovery GET, and unpaid 402 stay intact", { time
   assert.deepEqual(allowed, requestedHeaders);
   assert.equal(browserPreflight.headers.get("access-control-allow-credentials"), null);
   const unrelated = await fetch(`${base}/extract`, { method: "OPTIONS", headers: {
-    origin, "access-control-request-method": "GET", "access-control-request-headers": "payment-signature",
+    origin, "access-control-request-method": "GET",
+    "access-control-request-headers": "payment-signature, payment-required, payment-response",
   } });
   assert.equal(unrelated.status, 204);
   assert.equal(unrelated.headers.get("access-control-allow-origin"), "*");
   assert.equal(unrelated.headers.get("access-control-allow-credentials"), null);
-  assert.ok(unrelated.headers.get("access-control-allow-headers").includes("payment-signature"));
+  assert.equal(unrelated.headers.get("access-control-allow-methods"), "GET, HEAD, OPTIONS");
+  assert.equal(unrelated.headers.get("access-control-allow-headers"), PAID_PREFLIGHT_ALLOW_HEADERS);
+  assert.equal(unrelated.headers.get("access-control-expose-headers"), GATEWAY_PAYMENT_EXPOSE_HEADERS.join(", "));
   const mcp = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": negotiated });
   assert.equal(mcp.headers.get("access-control-allow-origin"), "*");
   assert.equal(mcp.headers.get("access-control-allow-credentials"), null);
