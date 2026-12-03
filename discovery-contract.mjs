@@ -29,7 +29,7 @@ const nullableHeaderOutputFields = new Set(["company.name", "summary.aiReadiness
 // indexed declaration. All optional input fields remain in the quote schema.
 const indexedHeaderExamples = new Map([
   ["GET /commerce/payment-offer-preflight", {
-    queryParams: { url: "https://agents.samedaydesk.com/read" },
+    queryParams: { url: "https://agents.samedaydesk.com/read?url=https://example.com" },
     outputFields: ["decision", "offerCount"],
   }],
   ["GET /commerce/seller-integrity-audit", {
