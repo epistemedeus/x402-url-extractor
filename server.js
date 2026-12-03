@@ -32,6 +32,10 @@ import express from "express";
 import { mountScopedRepairCommerce } from "./task-linked-delivery/experiments/scoped-repair-commerce-100348/route/mount.mjs";
 import { isScopedRepairPath } from "./task-linked-delivery/experiments/scoped-repair-commerce-100348/route/paths.mjs";
 import { mountOrderPayments } from "./order-payments/http.mjs";
+import {
+  EIN_PRECHECK_NETWORK, EIN_PRECHECK_PATH, einPrecheckRegistration,
+  isEinPrecheckRequest, validateEinPrecheck, serveEinPrecheck,
+} from "./ein-intake-precheck/index.mjs";
 import { paymentMiddlewareFromHTTPServer } from "@x402/express";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import {
@@ -538,6 +542,10 @@ registerIndexingPayloadContinuity(resourceServer, {
     const adapter = transportContext?.request?.adapter;
     const path = typeof adapter?.getPath === "function" ? adapter.getPath() : null;
     if (typeof path !== "string" || !path.startsWith("/")) return null;
+    if (einPrecheck && path === EIN_PRECHECK_PATH) {
+      const { url, description, mimeType } = einPrecheck.resource;
+      return { url, description, mimeType, ...einPrecheck.metadata };
+    }
     let url;
     try {
       url = `${new URL(PUBLIC_URL).origin}${path}`;
@@ -592,6 +600,10 @@ let browserPaidMethods;
 app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
 app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
+if (NETWORK === EIN_PRECHECK_NETWORK) {
+  app.use((req, res, next) => isEinPrecheckRequest(req, x402HttpServer, PUBLIC_URL)
+    ? validateEinPrecheck(req, res, next) : next());
+}
 const jsonParser = express.json({
   limit: ORDINARY_HTTP_JSON_MAX_BYTES,
   type: ["application/json", "application/*+json"],
@@ -679,6 +691,11 @@ mountScopedRepairCommerce(app, {
   dataDir: process.env.SCOPED_REPAIR_PACKET_DIR || null,
 });
 const PUBLIC_URL = process.env.PUBLIC_URL || "https://x402-url-extractor-production.up.railway.app";
+// EIN precheck is a direct paid HTTP resource. It does not add a tool to the
+// shared Gateway MCP/A2A inventory or change the separate private EIN orders.
+const einPrecheck = NETWORK === EIN_PRECHECK_NETWORK ? einPrecheckRegistration({
+  publicUrl: PUBLIC_URL, network: NETWORK, payTo: PAY_TO, extensions: COMMON_COMMERCE_EXTENSIONS,
+}) : null;
 const SELLER_INTEGRITY_AUDIT_SAMPLE_URL = `${PUBLIC_URL}${SELLER_INTEGRITY_AUDIT_SAMPLE_PATH}`;
 const extractionTrialDiscoveryUrl = `${PUBLIC_URL}${EXTRACTION_TRIAL_DISCOVERY}`;
 const idempotencyReplay = createIdempotencyReplay({
@@ -689,6 +706,7 @@ const idempotencyReplay = createIdempotencyReplay({
   ]),
   routes: new Set([
     ...DEFAULT_PAID_ROUTES,
+    ...(einPrecheck ? [EIN_PRECHECK_PATH] : []),
     CAREERS_BOARD_PATH,
     ...(EXTRACT_BATCH_ENABLED ? [EXTRACT_BATCH_PATH] : []),
     ...(LOCKFILE_PIN_DELTA_ENABLED ? [LOCKFILE_PIN_DELTA_PATH] : []),
@@ -1291,6 +1309,12 @@ const mppDualStack = createMppDualStack({
         ...(path === EXTRACT_BATCH_PATH ? { bindRequestBody: true } : {}),
       };
     }).filter((route) => route.path !== LOCKFILE_PIN_DELTA_PATH),
+    ...(einPrecheck ? [{
+      amount: atomicUsdcToDisplay(einPrecheck.resource.amount),
+      description: einPrecheck.resource.description,
+      method: "GET",
+      path: EIN_PRECHECK_PATH,
+    }] : []),
     {
       amount: atomicUsdcToDisplay(RESOURCES[11].amount),
       description: RESOURCES[11].description,
@@ -2336,6 +2360,15 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       if (!operation["x-payment-info"]) operation.security = [];
     }
   }
+  if (einPrecheck && (profile !== "mpp" || mppDualStack.supportsRoute("GET", EIN_PRECHECK_PATH))) {
+    const operation = structuredClone(einPrecheck.openApi);
+    operation["x-payment-info"] = profile === "mpp"
+      ? mppPaymentInfoFor(einPrecheck.resource) : agentCashPaymentInfoFor(einPrecheck.resource);
+    if (!mppDualStack.supportsRoute("GET", EIN_PRECHECK_PATH)) {
+      operation.responses["402"].description = "Payment required (x402, 0.001 USDC on Base).";
+    }
+    document.paths[EIN_PRECHECK_PATH] = { get: operation };
+  }
   // A paid operation in the MPP profile is itself an MPP declaration, even
   // without offers. Omit unavailable operations rather than leaving a selectable
   // x402-only entry in that profile. Free discovery remains present.
@@ -2365,6 +2398,11 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
     };
   }
   const corsMethods = declarePaidBrowserCors(document);
+  if (document.paths[EIN_PRECHECK_PATH]) {
+    const methods = "GET, OPTIONS";
+    corsMethods.set(EIN_PRECHECK_PATH, methods);
+    document.paths[EIN_PRECHECK_PATH].options.responses["204"].headers["Access-Control-Allow-Methods"].schema.const = methods;
+  }
   receiveBrowserMethods?.(corsMethods);
   validateOpenApiOperationIds(document);
   return compactPageChangeOpenApi(document);
@@ -3978,6 +4016,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
         payTo: PAY_TO,
         extensions: COMMON_COMMERCE_EXTENSIONS,
       }) : {}),
+      ...(einPrecheck ? { [`GET ${EIN_PRECHECK_PATH}`]: einPrecheck.paywall } : {}),
     },
   );
 const x402Paywall = paymentMiddlewareFromHTTPServer(x402HttpServer);
@@ -4203,6 +4242,8 @@ app.use((req, res, next) => {
     return next();
   });
 });
+
+if (einPrecheck) app.get(EIN_PRECHECK_PATH, serveEinPrecheck);
 
 // Handler runs ONLY after payment is verified/settled by the middleware.
 app.get(CAREERS_BOARD_PATH, function serveCareersBoard(req, res) {
