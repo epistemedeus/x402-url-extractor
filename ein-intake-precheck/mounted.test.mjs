@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extractDiscoveryInfo, validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
-import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { Challenge } from "mppx";
 import { receiveHeaderBlock, summarizeQuoteHeaders } from "../test/http1-header-block.mjs";
 import { EIN_PRECHECK_PATH as path, prepareEinPrecheck } from "./index.mjs";
@@ -26,6 +26,7 @@ const buyerHeaders = {
 const newLlc = `${path}?service=llc-ein-399&formed=no&hasEin=no&state=Wyoming`;
 const existing = `${path}?service=ein-only&formed=yes&hasEin=no`;
 const tx = `0x${"3".repeat(64)}`;
+const fixtureBeforeExpiry = Date.UTC(2026, 11, 31, 23, 59, 59);
 const calls = [];
 let child, base, dataDir, facilitator;
 
@@ -43,13 +44,17 @@ before(async () => {
   });
   facilitator.listen(0, "127.0.0.1");
   await once(facilitator, "listening");
+  await startMerchant(fixtureBeforeExpiry);
+});
+
+async function startMerchant(now) {
   const upstream = `http://127.0.0.1:${facilitator.address().port}`;
   child = fork("server.js", [], {
     cwd, execArgv: ["--import", "./test/fixtures/internal-owner-paid-intent-preload.mjs"],
     env: {
       PORT: "0", PUBLIC_URL: publicUrl, NETWORK: network,
       FACILITATOR: "xpay", FACILITATOR_URL: upstream, RECOVERY_FIXTURE_URL: upstream,
-      RECOVERY_CLOCK_MS: String(Date.UTC(2026, 11, 3, 22)), COMMERCE_DATA_DIR: dataDir,
+      RECOVERY_CLOCK_MS: String(now), COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000", COMMERCE_INTERNAL_TOKEN: owner,
       MPP_SECRET_KEY: "synthetic-mpp-precheck-fixture-only", X402_BUILDER_CODE: "b".repeat(32),
       // Test issuer only. This never signs a buyer authorization or a real settlement.
@@ -67,14 +72,18 @@ before(async () => {
     once(child, "exit", { signal }).then(([code]) => assert.fail(`Gateway exited ${code}: ${diagnostics}`)),
   ]);
   base = `http://127.0.0.1:${ready.fixturePort}`;
-});
+}
 
-after(async () => {
+async function stopMerchant() {
   if (child && child.exitCode === null && child.signalCode === null) {
     const completed = once(child, "exit");
     child.kill("SIGTERM");
     await completed;
   }
+}
+
+after(async () => {
+  await stopMerchant();
   if (facilitator) {
     facilitator.closeAllConnections();
     await new Promise(resolve => facilitator.close(resolve));
@@ -184,9 +193,7 @@ test("missing, unsupported and ambiguous inputs stop before either rail and can 
   assert.equal(rejectedMpp.status, 402);
   assert.equal(rejectedMpp.headers["payment-receipt"], undefined);
   assert.equal(calls.length, before);
-  assert.deepEqual(prepareEinPrecheck({ service: "ein-only", formed: "yes", hasEin: "no" }, "2027-01-01"),
-    { ok: false, code: "precheck_terms_expired", charged: false });
-  assert.equal(prepareEinPrecheck({ service: "llc-ein-399", formed: "no", hasEin: "no", state: "Tennessee", memberCount: "20" }, "2026-12-03").result.stateFeeCents, 100000);
+  assert.equal(prepareEinPrecheck({ service: "llc-ein-399", formed: "no", hasEin: "no", state: "Tennessee", memberCount: "20" }).result.stateFeeCents, 100000);
 });
 
 test("authorized owner opt-in reaches the ordinary 402 and existing unmarked internal delivery stays free", async () => {
@@ -207,6 +214,7 @@ test("authorized owner opt-in reaches the ordinary 402 and existing unmarked int
 
 test("mocked x402 delivery returns EIN-only and formation estimates with canonical CDP metadata and one settle each", async t => {
   const cases = [[existing, 14900, 0], [newLlc, 29900, 10000]];
+  const retained = [];
   for (const [i, [route, serviceCents, stateFeeCents]] of cases.entries()) {
     const quote = assertQuote(await send(route));
     const accepted = quote.accepts[0];
@@ -216,7 +224,7 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
       payload: {
         signature: `0x${"00".repeat(65)}`,
         authorization: { from: payer, to: accepted.payTo, value: accepted.amount, validAfter: "0",
-          validBefore: "1796335500", nonce: `0x${String(i + 1).repeat(64)}` },
+          validBefore: String(fixtureBeforeExpiry / 1000 + 300), nonce: `0x${String(i + 1).repeat(64)}` },
       },
       extensions: {
         "payment-identifier": { info: { id: `ein_precheck_fixture_000${i}`, required: false } },
@@ -254,6 +262,30 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
     assert.equal(changedRequest.status, 409);
     assert.equal(changedRequest.body.charged, false);
     assert.equal(calls.length, from + 2);
+    retained.push({ route, signature, body: paid.body });
   }
+  await stopMerchant();
+  await startMerchant(fixtureBeforeExpiry + 1000);
+  const total = calls.length;
+  const stale = await send(newLlc);
+  assert.equal(stale.status, 503);
+  assert.equal(stale.body.code, "precheck_terms_expired");
+  assert.equal(stale.body.charged, false);
+  assert.equal(stale.headers["payment-required"], undefined);
+  assert.equal(stale.headers["www-authenticate"], undefined);
+  const freshCredential = decodePaymentSignatureHeader(retained[1].signature);
+  freshCredential.extensions["payment-identifier"].info.id = "ein_precheck_fixture_expired";
+  freshCredential.payload.authorization.nonce = `0x${"f".repeat(64)}`;
+  const stalePayment = await send(newLlc, { headers: { "payment-signature": encodePaymentSignatureHeader(freshCredential) } });
+  assert.equal(stalePayment.status, 503);
+  assert.equal(stalePayment.body.charged, false);
+  assert.equal(stalePayment.headers["payment-response"], undefined);
+  for (const { route, signature, body } of retained) {
+    const recovered = await send(route, { headers: { "payment-signature": signature } });
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers["x-payment-replay"], "hit");
+    assert.deepEqual(recovered.body, body);
+  }
+  assert.equal(calls.length, total);
   t.diagnostic(JSON.stringify({ loopbackVerify: 2, loopbackSettle: 2, paidReplayExtraSettlements: 0 }));
 });

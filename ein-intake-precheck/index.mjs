@@ -88,9 +88,8 @@ function resultFor(input) {
 }
 
 // Validate bounded, non-sensitive scalars and prepare the entire result before
-// either payment rail sees the request. The quote snapshot can expire without
-// making claims about the price or availability of the private intake routes.
-export function prepareEinPrecheck(query, today = new Date().toISOString().slice(0, 10)) {
+// either payment rail sees the request.
+export function prepareEinPrecheck(query) {
   if (Object.entries(query).some(([key, value]) => !Object.hasOwn(inputSchema.properties, key) || typeof value !== "string")) {
     return invalid("invalid_precheck_query");
   }
@@ -106,7 +105,6 @@ export function prepareEinPrecheck(query, today = new Date().toISOString().slice
       return invalid("invalid_formation_member_count");
     }
   }
-  if (today > terms.validThrough) return invalid("precheck_terms_expired");
   return { ok: true, result: resultFor({ service, formed, hasEin, ...(state && { state }), ...(memberCount && { memberCount }) }) };
 }
 
@@ -123,11 +121,16 @@ export function validateEinPrecheck(req, res, next) {
   const values = Object.fromEntries(query);
   if ([...query].length !== Object.keys(values).length) return res.status(400).json(invalid("invalid_precheck_query"));
   const precheck = prepareEinPrecheck(values);
-  if (!precheck.ok) {
-    const status = precheck.code === "precheck_terms_expired" ? 503 : 400;
-    return res.status(status).json({ ...precheck, skillUrl });
-  }
+  if (!precheck.ok) return res.status(400).json({ ...precheck, skillUrl });
   res.locals.einPrecheck = precheck.result;
+  return next();
+}
+
+export function requireCurrentEinPrecheck(_req, res, next) {
+  // Completed payments can still recover through the existing replay path.
+  if (res.locals.einPrecheck && new Date().toISOString().slice(0, 10) > terms.validThrough) {
+    return res.status(503).json({ ...invalid("precheck_terms_expired"), skillUrl });
+  }
   return next();
 }
 

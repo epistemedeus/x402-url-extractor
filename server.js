@@ -34,7 +34,7 @@ import { isScopedRepairPath } from "./task-linked-delivery/experiments/scoped-re
 import { mountOrderPayments } from "./order-payments/http.mjs";
 import {
   EIN_PRECHECK_NETWORK, EIN_PRECHECK_PATH, einPrecheckRegistration,
-  isEinPrecheckRequest, validateEinPrecheck, serveEinPrecheck,
+  isEinPrecheckRequest, validateEinPrecheck, requireCurrentEinPrecheck, serveEinPrecheck,
 } from "./ein-intake-precheck/index.mjs";
 import { paymentMiddlewareFromHTTPServer } from "@x402/express";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -2633,6 +2633,7 @@ app.get(CAREERS_BOARD_PATH, function validateCareersBoardRequest(req, res, next)
   return next();
 });
 app.use((req, res, next) => idempotencyReplay.middleware(req, res, next).catch(next));
+if (einPrecheck) app.use(requireCurrentEinPrecheck);
 
 app.get("/scan", (req, res, next) => requireStringQuery(req, res, next, {
   aliases: ["repo"],
