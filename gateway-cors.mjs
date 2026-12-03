@@ -22,6 +22,7 @@ const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
 const A2A_VERSION_HEADER = "a2a-version";
 const PAID_BROWSER_ALLOW_HEADERS = [
   "content-type", "payment-signature", "x-payment", "x-payment-signature", "authorization", "idempotency-key",
+  "payment-required", "payment-response",
 ].join(", ");
 export const BROWSER_AGENT_CORS_MAX_AGE = "86400";
 
