@@ -1,3 +1,4 @@
+import { einFacilitatorPayload, einQuoteDiscovery } from "./ein-discovery.mjs";
 import { reconcileRefund } from "./refund.mjs";
 import { paymentRequestKey } from "./request-key.mjs";
 import { Receipt } from "mppx";
@@ -32,11 +33,12 @@ const terminal = new Set(["paid", "held", "refunded", "refund_pending", "closed"
 
 // owner is the site's authenticated order repository. arm must commit before returning true.
 // The only settlement transport here is the already configured merchant facilitator.
-export async function checkoutOrder({ request, owner, client, facilitator, merchant, secretKey, trust, now = Date.now }) {
+export async function checkoutOrder({ request, owner, client, facilitator, merchant, secretKey, trust, einOrderId, now = Date.now }) {
   const quote = await owner.load();
   if (!quote) return json({ error: "order_not_found" }, 404);
   const amount = amountForCents(quote.cents);
-  if (quote.resource !== request.url || request.method !== "GET" || !Number.isSafeInteger(quote.created) ||
+  if (quote.resource !== request.url || request.method !== "GET" || (einOrderId && quote.id !== einOrderId) ||
+      !Number.isSafeInteger(quote.created) ||
       !Number.isSafeInteger(quote.expires) || quote.created >= quote.expires ||
       typeof quote.version !== "string" || !quote.version || quote.version.length > 180) {
     return json({ error: "order_terms_unavailable" }, 409);
@@ -89,6 +91,10 @@ export async function checkoutOrder({ request, owner, client, facilitator, merch
   let lostRace = false;
   // mppx supplies both x402 and Payment-auth wires. Its EVM charge verifier binds the signed
   // nonce to the resource and challenge. Reserve after signature verification, before broadcast.
+  // mppx rebuilds the facilitator payload after verifying the signed wire.
+  // Restore the route-owned indexing metadata on the existing x402 call only.
+  const facilitatorPayload = (payload, terms) => einOrderId && protocol === "x402"
+    ? einFacilitatorPayload(payload, terms, quote.resource) : payload;
   const guardedFacilitator = {
     async verify(payload, terms) {
       const auth = payload.payload.authorization;
@@ -104,7 +110,7 @@ export async function checkoutOrder({ request, owner, client, facilitator, merch
       // the payer and bind its authorization to this exact challenge/resource.
       armed = quote.state === "waiting" && await owner.arm(attempt);
       if (!armed) { lostRace = true; return { isValid: false, invalidReason: "order_already_reserved" }; }
-      const verified = await facilitator.verify(payload, terms).catch(() => ({ isValid: false, invalidReason: "verification_unavailable" }));
+      const verified = await facilitator.verify(facilitatorPayload(payload, terms), terms).catch(() => ({ isValid: false, invalidReason: "verification_unavailable" }));
       if (!verified.isValid) {
         const reason = String(verified.invalidReason || "provider_refused");
         await owner.submitted(attempt, { reason: /^[A-Za-z0-9_:-]{1,96}$/.test(reason) ? reason : "provider_refused" });
@@ -113,7 +119,7 @@ export async function checkoutOrder({ request, owner, client, facilitator, merch
     },
     async settle(payload, terms) {
       if (!armed) throw Error("order_not_reserved");
-      const settled = await facilitator.settle(payload, terms).catch(() => ({ success: false, errorReason: "settlement_unknown" }));
+      const settled = await facilitator.settle(facilitatorPayload(payload, terms), terms).catch(() => ({ success: false, errorReason: "settlement_unknown" }));
       if (!settled.success || settled.network !== "eip155:8453" || !hash.test(settled.transaction) ||
           (settled.payer && getAddress(settled.payer) !== attempt.payer)) {
         const reason = typeof settled.errorReason === "string" ? settled.errorReason : "settlement_unconfirmed";
@@ -137,14 +143,17 @@ export async function checkoutOrder({ request, owner, client, facilitator, merch
     const hasCredential = request.headers.has("payment-signature") || request.headers.has("authorization");
     if (hasCredential && quote.state !== "waiting") return dispute(quote);
     if (hasCredential) return new Response(result.challenge.body, { status: 402, headers });
-    if (trust?.enabled) {
+    if (einOrderId || trust?.enabled) {
       const required = decodePaymentRequiredHeader(headers.get("payment-required"));
-      const validFor = Math.min(300, Math.floor(quote.expires / 1000) - Math.floor(now() / 1000));
-      if (validFor < 1) return json({ ...view(quote), state: "expired" }, 410);
-      const extension = await trust.resourceServerExtension.enrichPaymentRequiredResponse({ offerValiditySeconds: validFor },
-        { paymentRequiredResponse: required, requirements: required.accepts });
-      if (!extension?.info?.offers?.length) throw Error("merchant order attestation unavailable");
-      required.extensions = { ...required.extensions, "offer-receipt": extension };
+      if (einOrderId) required.extensions = { ...required.extensions, bazaar: einQuoteDiscovery(view(quote)) };
+      if (trust?.enabled) {
+        const validFor = Math.min(300, Math.floor(quote.expires / 1000) - Math.floor(now() / 1000));
+        if (validFor < 1) return json({ ...view(quote), state: "expired" }, 410);
+        const extension = await trust.resourceServerExtension.enrichPaymentRequiredResponse({ offerValiditySeconds: validFor },
+          { paymentRequiredResponse: required, requirements: required.accepts });
+        if (!extension?.info?.offers?.length) throw Error("merchant order attestation unavailable");
+        required.extensions = { ...required.extensions, "offer-receipt": extension };
+      }
       headers.set("payment-required", encodePaymentRequiredHeader(required));
     }
     headers.set("content-type", "application/json");

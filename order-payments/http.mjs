@@ -104,7 +104,7 @@ export function mountOrderPayments(app, { merchant, network, facilitator, trust,
     const request = new Request(new URL(req.originalUrl, paymentOrigin), { headers });
     try {
       const response = await checkoutOrder({ request, merchant, facilitator, trust, secretKey: env.MPP_SECRET_KEY, client,
-        owner: siteOrder(site, id, token, fetchImpl) });
+        einOrderId: site === "ein" ? id : undefined, owner: siteOrder(site, id, token, fetchImpl) });
       for (const name of ["payment-required", "www-authenticate", "content-type", "payment-response", "payment-receipt", "order-original-receipt"])
         if (response.headers.has(name)) res.set(name, response.headers.get(name));
       return res.status(response.status).send(await response.text());
