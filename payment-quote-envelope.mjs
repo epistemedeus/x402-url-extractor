@@ -2,7 +2,7 @@ import { STATUS_CODES } from "node:http";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
-import { getDiscoveryHeaderOutputSchema, getDiscoveryHeaderOutputSchemaForInput } from "./discovery-contract.mjs";
+import { getDiscoveryHeaderProfile, getDiscoveryHeaderProfileForInput } from "./discovery-contract.mjs";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
@@ -17,12 +17,22 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
   "/commerce/settlement-proof": "Verify a Base USDC settlement against the chain receipt.",
   "/chain/solana-transaction-receipt": "Verify one Solana transaction against its chain receipt.",
   "/commerce/seller-integrity-audit": "Audit seller payment terms.",
-  "/distribution/agent-surface-budget-audit": "Audit MCP and OpenAPI size.",
+  "/distribution/agent-surface-budget-audit": "API size",
   "/chain/transaction-receipt": "Read a Base or Ethereum receipt.",
   "/commerce/contract-qualified-search": "Find APIs by response contract.",
   "/enrich": "Read public company and domain data.",
   "/deep-audit": "Audit a site's AI search readiness.",
   "/read": "Read a web page as Markdown.",
+});
+// Bazaar reads the x402 resource echoed by the buyer. Keep the concise
+// description on that resource while leaving the MPP challenge and catalog alone.
+const indexedQuoteDescriptions = Object.freeze({
+  [PAYMENT_OFFER_PREFLIGHT_PATH]: "x402 preflight for 402 PAYMENT-REQUIRED offers and MPP parity.",
+  "/commerce/seller-integrity-audit": "Audit x402 seller terms and schemas.",
+  "/chain/transaction-receipt": "Verify Base or Ethereum transaction receipts.",
+  "/commerce/contract-qualified-search": "Find paid APIs by required JSON outputs.",
+  "/distribution/agent-surface-budget-audit": "MCP/OpenAPI size",
+  "/read": "Read a public URL as Markdown.",
 });
 // Keep room for Node's automatic headers and the gateway ingress fields.
 // The public discovery probe observed 142 bytes added by the edge alone.
@@ -135,10 +145,26 @@ function* legacyCompactQuoteBazaar(bazaar) {
 // The retry validator matches the exact server-owned info from either
 // header projection. The legacy JSON body retains the full declaration.
 export function* compactQuoteBazaar(bazaar) {
-  const outputSchema = getDiscoveryHeaderOutputSchemaForInput(bazaar?.info?.input);
-  const typed = outputSchema && typedQuoteBazaar(bazaar, outputSchema);
+  const profile = getDiscoveryHeaderProfileForInput(bazaar?.info?.input);
+  if (profile?.indexed) yield* indexedQuoteBazaar(bazaar, profile);
+  const typed = profile && typedQuoteBazaar(bazaar, profile.schema);
   if (typed && validBazaar(typed)) yield typed;
   yield* legacyCompactQuoteBazaar(bazaar);
+}
+
+function* indexedQuoteBazaar(bazaar, profile) {
+  const { queryParams, example, compactSchema } = profile.indexed;
+  for (const outputSchema of [profile.schema, compactSchema].filter(Boolean)) {
+    const typed = typedQuoteBazaar(bazaar, outputSchema);
+    if (!typed) return;
+    if (queryParams) typed.info.input.queryParams = queryParams;
+    const withExample = {
+      ...typed,
+      info: { ...typed.info, output: { type: "json", format: "partial-example", example } },
+    };
+    if (validBazaar(withExample)) yield withExample;
+    if (validBazaar(typed)) yield typed;
+  }
 }
 
 function typedQuoteBazaar(bazaar, outputSchema) {
@@ -193,11 +219,11 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     // Keep the existing x402-only wire projection. The typed profile is for
     // Gateway quotes where an MPP challenge shares the same HTTP budget.
     const mppChallenge = this.getHeader("WWW-Authenticate");
-    const outputSchema = typeof mppChallenge === "string" && mppChallenge.startsWith("Payment ")
-      ? getDiscoveryHeaderOutputSchema(path, req.method)
+    const profile = typeof mppChallenge === "string" && mppChallenge.startsWith("Payment ")
+      ? getDiscoveryHeaderProfile(path, req.method)
       : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
-    if (!outputSchema && fitsOriginal) return send.apply(this, arguments);
+    if (!profile && fitsOriginal) return send.apply(this, arguments);
 
     const done = [callback, encoding, chunk].find(value => typeof value === "function");
     const encoded = this.getHeader(PAYMENT_REQUIRED);
@@ -211,7 +237,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       // An unreadable oversized quote follows the same unavailable response.
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
-    if (fitsOriginal && (!bazaar || bazaar.schema?.properties?.output?.properties?.example?.properties)) {
+    if (fitsOriginal && (!bazaar || (!profile?.indexed && bazaar.schema?.properties?.output?.properties?.example?.properties))) {
       return send.apply(this, arguments);
     }
     if (bazaar) {
@@ -223,8 +249,26 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       };
       // These display fields also appear in the full body and catalog.
       const { description: _description, iconUrl: _icon, ...essentialResource } = projected.resource;
-      const typed = outputSchema && typedQuoteBazaar(bazaar, outputSchema);
+      const indexedDescription = profile?.indexed && indexedQuoteDescriptions[path];
       let fits = false;
+      if (indexedDescription) {
+        const resource = { ...essentialResource, description: indexedDescription };
+        const etag = this.getHeader("ETag");
+        const banner = this.getHeader("X-Powered-By");
+        this.removeHeader("ETag");
+        this.removeHeader("X-Powered-By");
+        for (const indexed of indexedQuoteBazaar(bazaar, profile)) {
+          const candidate = { ...projected, resource, extensions: { ...paymentExtensions, bazaar: indexed } };
+          setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
+          fits = fitsHttp1Quote(this);
+          if (fits) break;
+        }
+        if (!fits) {
+          if (etag !== undefined) setHeader.call(this, "ETag", etag);
+          if (banner !== undefined) setHeader.call(this, "X-Powered-By", banner);
+        }
+      }
+      const typed = !fits && profile && typedQuoteBazaar(bazaar, profile.schema);
       if (typed && validBazaar(typed)) {
         const candidate = { ...projected, resource: essentialResource, extensions: { ...paymentExtensions, bazaar: typed } };
         const etag = this.getHeader("ETag");

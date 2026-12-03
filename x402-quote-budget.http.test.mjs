@@ -1072,6 +1072,80 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   const replayPython = await pythonQuotes(replayBase, publicHost, cases);
   if (replayPython.length) assert.deepEqual(replayPython, measured);
 
+  await t.test("Wave8 public purchase inputs carry indexed descriptions with their typed quote", async (subtest) => {
+    const refresh = [
+      [resource(preflight, { url: `${publicOrigin}/read` }), "x402 preflight for 402 PAYMENT-REQUIRED offers and MPP parity.", "decision", "5000"],
+      [resource(audit, { origin: "https://ein.llc", route: "/mcp" }), "Audit x402 seller terms and schemas.", "decision", "10000"],
+      [resource("/chain/transaction-receipt", {
+        transactionHash: "0xcfcbb367fecf27052db9ca855e5146e99cacbce1cab94f20f9f95a74170a8987",
+      }), "Verify Base or Ethereum transaction receipts.", "decision", "2000"],
+      [resource(search, { query: "page reader", requiredPaths: "markdown" }), "Find paid APIs by required JSON outputs.", "decision", "10000"],
+      [`${surface}?origin=https://ein.llc`, "MCP/OpenAPI size", "decision", "10000"],
+      [resource("/read", { url: "https://example.com" }), "Read a public URL as Markdown.", "markdown", "5000"],
+    ];
+    const measuredRefresh = [];
+    for (const [route, description, outputField, amount] of refresh) {
+      const path = new URL(route, publicOrigin).pathname;
+      await subtest.test(path, async (example) => {
+        const response = await request(base, route, headers);
+        assert.equal(response.status, 402);
+        const body = JSON.parse(response.body);
+        const quote = JSON.parse(Buffer.from(response.headers["payment-required"], "base64"));
+        const { sizeQuote, raw } = await receiveWithReceiptSize(route, "GET", undefined, response, quote, body);
+        const { value, ...wire } = summarizeQuoteHeaders(raw);
+        measuredRefresh.push(wire);
+        const exact = JSON.parse(Buffer.from(value, "base64"));
+        const extension = exact.extensions.bazaar;
+        const outputSchema = extension.schema.properties.output?.properties.example;
+        example.diagnostic(JSON.stringify({
+          refreshResource: exact.resource.url, ...wire, description: exact.resource.description,
+          amountAtomic: exact.accepts[0].amount, method: extension.info.input.method, inputExample: extension.info.input,
+          inputSchema: extension.schema.properties.input, outputSchema, infoOutput: extension.info.output,
+        }));
+        assert.equal(quote.resource.description, description);
+        assert.equal(exact.resource.description, description);
+        assert.ok(Buffer.byteLength(description) < 500);
+        assert.equal(exact.resource.url, publicOrigin + route);
+        assert.equal(exact.accepts[0].amount, amount);
+        assert.deepEqual(exact.accepts, sizeQuote.accepts);
+        assert.ok(wire.headerBlockBytes + 192 <= 6500);
+        assert.ok(wire.lineBytes <= 8190);
+        assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
+        assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
+        assert.ok(outputSchema?.properties[outputField]?.type);
+        assert.deepEqual(compactInputAnnotations(extension.schema.properties.input.properties.queryParams),
+          compactInputAnnotations(body.extensions.bazaar.schema.properties.input.properties.queryParams));
+        for (const [key, ext] of Object.entries(sizeQuote.extensions)) {
+          if (key !== "bazaar") assert.deepEqual(exact.extensions[key], ext);
+        }
+        const staged = await request(replayBase, route, headers);
+        assert.equal(staged.headers["www-authenticate"], response.headers["www-authenticate"]);
+        assert.equal(staged.headers["access-control-expose-headers"], response.headers["access-control-expose-headers"]);
+        assert.deepEqual(JSON.parse(staged.body), body);
+
+        const client = x402Client.fromConfig({
+          schemes: [{ network, client: {
+            scheme: "exact",
+            createPaymentPayload: async (x402Version) => ({ x402Version, payload: { fixture: true } }),
+          } }],
+          spendControls: { allowedAssets: [{ network, asset: CHAIN_CONFIGS.base.usdc, maxAmountPerPayment: amount }] },
+        });
+        const echo = await client.createPaymentPayload(exact);
+        const extracted = extractDiscoveryInfo(echo, exact.accepts[0]);
+        assert.equal(extracted.description, description);
+        assert.equal(extracted.resourceUrl, publicOrigin + path);
+        assert.equal(extracted.method, "GET");
+        assert.deepEqual(extracted.discoveryInfo.output, extension.info.output);
+        assert.deepEqual(retry.validateExtensions(sizeQuote, echo), { valid: true });
+        const changed = structuredClone(echo);
+        changed.extensions.bazaar.info.output.example = { changed: true };
+        assert.equal(retry.validateExtensions(sizeQuote, changed).invalidReason, "extension_echo_mismatch");
+      });
+    }
+    const parsed = await pythonQuotes(replayBase, publicHost, refresh.map(([route]) => ["refresh", route]));
+    if (parsed.length) assert.deepEqual(parsed, measuredRefresh);
+  });
+
   await t.test("the two published original GET examples remain valid with receipts", async (subtest) => {
     for (const path of [preflight, audit]) {
       const item = catalog.find(entry => entry.resource.routeTemplate === path && entry.request.method === "GET");
