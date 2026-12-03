@@ -74,8 +74,8 @@ export function declareDiscoveryContract(config = {}) {
     delete declared.bazaar.info.output.example;
   }
   if (routeKey !== undefined) {
+    declared.bazaar.info.input.method = routeMethod;
     const extension = structuredClone(declared.bazaar);
-    extension.info.input.method = routeMethod;
     const schemaResult = validateDiscoveryExtension(extension);
     const specResult = validateDiscoveryExtensionSpec(extension);
     const errors = [...(schemaResult.errors || []), ...(specResult.errors || [])];

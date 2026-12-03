@@ -3,6 +3,7 @@ import { PaymentPayloadV2Schema, PaymentRequiredV2Schema } from "@x402/core/sche
 import { x402HTTPResourceServer, x402ResourceServer } from "@x402/core/server";
 import { isDeepStrictEqual } from "node:util";
 import { getDiscoveryQuoteOutput } from "./discovery-contract.mjs";
+import { compactQuoteBazaar } from "./payment-quote-envelope.mjs";
 import { gatewayQuoteHelp, recordGatewayHttpRefusal } from "./caller-errors/gateway.mjs";
 
 const UNPAID_ERROR = "Payment required";
@@ -141,13 +142,24 @@ export class QuoteX402ResourceServer extends x402ResourceServer {
     const result = super.validateExtensions(paymentRequired, paymentPayload);
     if (result.valid || result.extensionKey !== "bazaar") return result;
 
-    // Accept either the original declaration or the exact partial example we
-    // advertise. The SDK still checks the input and all other extension info.
+    // The capper can send the required input without the optional response
+    // example. Match the exact server-owned projection before using the SDK
+    // to validate every echoed extension.
+    const echoed = paymentPayload.extensions?.bazaar?.info;
     const projected = projectBazaarQuote(paymentRequired);
-    const output = projected.extensions?.bazaar?.info?.output;
-    if (projected === paymentRequired || output?.format !== "partial-example"
-        || !isDeepStrictEqual(paymentPayload.extensions?.bazaar?.info?.output, output)) return result;
-    return super.validateExtensions(projected, paymentPayload);
+    const partial = projected.extensions?.bazaar?.info?.output;
+    if (projected !== paymentRequired && partial?.format === "partial-example"
+        && isDeepStrictEqual(echoed?.output, partial)) {
+      return super.validateExtensions(projected, paymentPayload);
+    }
+    for (const compact of compactQuoteBazaar(paymentRequired.extensions?.bazaar)) {
+      if (!isDeepStrictEqual(echoed, compact.info)) continue;
+      return super.validateExtensions({
+        ...paymentRequired,
+        extensions: { ...paymentRequired.extensions, bazaar: compact },
+      }, paymentPayload);
+    }
+    return result;
   }
 }
 
