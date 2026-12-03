@@ -27,7 +27,7 @@ export function receiveHeaderBlock(base, route, forwardedHost, headers = {}, { m
   assert.equal(url.hostname, "127.0.0.1");
   assert.equal(url.protocol, "http:");
   if (forwardedHost) assert.match(forwardedHost, /^[a-z0-9.-]+$/);
-  assert.ok(method === "GET" || method === "POST");
+  assert.ok(method === "GET" || method === "HEAD" || method === "POST");
   if (method === "POST") headers = { ...headers, "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) };
   const host = forwardedHost || url.host;
   const forwarded = forwardedHost ? "X-Forwarded-Proto: https\r\n" : "";

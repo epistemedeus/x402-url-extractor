@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   declareDiscoveryExtension,
   validateDiscoveryExtension,
@@ -7,6 +9,21 @@ import {
 const outputContracts = new Map();
 const requestContracts = new Map();
 const quoteOutputs = new Map();
+const headerProfiles = new Map();
+
+// The full response contract remains in catalog and JSON discovery. These
+// paths identify useful response fields in the bounded PAYMENT-REQUIRED header.
+const headerOutputFields = new Map([
+  ["GET /commerce/payment-offer-preflight", ["decision", "offerCount"]],
+  ["GET /commerce/seller-integrity-audit", ["decision"]],
+  ["GET /chain/transaction-receipt", ["decision", "transaction.status"]],
+  ["GET /commerce/contract-qualified-search", ["decision", "qualified.route"]],
+  ["GET /distribution/agent-surface-budget-audit", ["decision"]],
+  ["GET /enrich", ["domain", "company.name"]],
+  ["GET /deep-audit", ["summary.aiReadinessScore", "summary.grade"]],
+  ["GET /read", ["url", "markdown"]],
+]);
+const nullableHeaderOutputFields = new Set(["company.name", "summary.aiReadinessScore", "summary.grade"]);
 
 function pickExampleFields(example, fields) {
   return Object.fromEntries(fields.map((field) => {
@@ -96,6 +113,13 @@ export function declareDiscoveryContract(config = {}) {
     }
     outputContracts.set(routeKey, structuredClone({ example: output.example, schema: outputSchema }));
     requestContracts.set(routeKey, structuredClone({ example: extension.info.input, schema: extension.schema.properties.input }));
+    const headerFields = headerOutputFields.get(routeKey);
+    if (headerFields) {
+      headerProfiles.set(routeKey, {
+        input: structuredClone(extension.info.input),
+        schema: projectHeaderOutputSchema(output.example, outputSchema, headerFields),
+      });
+    }
   }
   return declared;
 }
@@ -107,6 +131,48 @@ export function getDiscoveryQuoteOutput(resourceUrl, method) {
   } catch {
     return undefined;
   }
+}
+
+export function getDiscoveryHeaderOutputSchema(path, method) {
+  return headerProfiles.get(`${method} ${path}`)?.schema;
+}
+
+export function getDiscoveryHeaderOutputSchemaForInput(input) {
+  for (const profile of headerProfiles.values()) {
+    if (isDeepStrictEqual(profile.input, input)) return profile.schema;
+  }
+}
+
+function projectHeaderOutputSchema(outputExample, outputSchema, fields) {
+  const projection = { type: "object", properties: {} };
+  for (const field of fields) {
+    const segments = field.split(".");
+    const name = segments.pop();
+    let target = projection;
+    let schema = outputSchema;
+    let example = outputExample;
+    for (const parent of segments) {
+      schema = schema?.properties?.[parent];
+      example = example?.[parent];
+      if (Array.isArray(example)) {
+        target.properties[parent] ??= { type: "array", items: { type: "object", properties: {} } };
+        target = target.properties[parent].items;
+        schema = schema?.items;
+        example = example[0];
+      } else {
+        target.properties[parent] ??= { type: "object", properties: {} };
+        target = target.properties[parent];
+      }
+    }
+    if (!Object.hasOwn(example ?? {}, name)) {
+      throw new Error(`Unknown header output field ${field}`);
+    }
+    const definition = schema?.properties?.[name];
+    const sampleType = typeof example[name];
+    const type = definition?.type ?? (nullableHeaderOutputFields.has(field) ? [sampleType, "null"] : sampleType);
+    target.properties[name] = { type };
+  }
+  return projection;
 }
 
 export function getDiscoveryRequestContract(routeKey) {
