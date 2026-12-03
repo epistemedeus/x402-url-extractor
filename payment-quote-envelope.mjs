@@ -45,6 +45,64 @@ function omitSchemaDescriptions(schema) {
   return rest;
 }
 
+const SELLER_INTEGRITY_AUDIT_PATH = "/commerce/seller-integrity-audit";
+const QUERY_METHODS = new Set(["GET", "HEAD", "DELETE"]);
+
+function conciseQueryField(source) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return { type: "string" };
+  const field = { type: typeof source.type === "string" ? source.type : "string" };
+  if (typeof source.format === "string") field.format = source.format;
+  if (typeof source.pattern === "string") field.pattern = source.pattern;
+  return field;
+}
+
+// Header-only projection. The JSON body keeps the full Bazaar declaration.
+function compactSellerIntegrityBazaar(bazaar) {
+  const input = bazaar?.info?.input;
+  const query = input?.queryParams;
+  if (!input || typeof input !== "object" || Array.isArray(input) || input.type !== "http") return null;
+  if (!query || typeof query !== "object" || Array.isArray(query)) return null;
+  if (typeof query.origin !== "string" || query.origin.length === 0) return null;
+  if (typeof query.route !== "string" || query.route.length === 0) return null;
+  const method = QUERY_METHODS.has(input.method) ? input.method : undefined;
+  const querySchema = bazaar.schema?.properties?.input?.properties?.queryParams?.properties;
+  return {
+    info: {
+      input: {
+        type: "http",
+        ...(method ? { method } : {}),
+        queryParams: { origin: query.origin, route: query.route },
+      },
+      output: { type: "json" },
+    },
+    schema: {
+      type: "object",
+      properties: {
+        input: {
+          type: "object",
+          properties: {
+            queryParams: {
+              type: "object",
+              properties: {
+                origin: conciseQueryField(querySchema?.origin),
+                route: conciseQueryField(querySchema?.route),
+              },
+              required: ["origin", "route"],
+            },
+          },
+          required: ["queryParams"],
+        },
+        output: {
+          type: "object",
+          properties: { type: { type: "string" } },
+          required: ["type"],
+        },
+      },
+      required: ["input", "output"],
+    },
+  };
+}
+
 function preserveDiscoveryInBody(chunk, encoding, quote) {
   if (typeof chunk !== "string" && !Buffer.isBuffer(chunk)) return;
   try {
@@ -69,7 +127,9 @@ function replyWithJson(res, send, body, callback) {
 
 // Runs at the end of the shared HTTP response path, after CORS, MPP and
 // route-owned fields are set. Keep all payment and receipt fields in the
-// standard x402 header. The optional Bazaar contract can travel in JSON.
+// standard x402 header. The full Bazaar contract stays in JSON. When the
+// seller integrity audit quote cannot fit that contract, the header keeps
+// a compact origin and route schema instead of dropping Bazaar.
 export function capPaymentQuoteEnvelope(req, res, next) {
   const send = res.end;
   const setHeader = res.setHeader;
@@ -96,6 +156,15 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       };
       // Use the header setter before route adapters patch it to enrich terms.
       setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(projected));
+      if (!fitsHttp1Quote(this) && path === SELLER_INTEGRITY_AUDIT_PATH) {
+        const compact = compactSellerIntegrityBazaar(bazaar);
+        if (compact) {
+          setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
+            ...projected,
+            extensions: { ...paymentExtensions, bazaar: compact },
+          }));
+        }
+      }
       if (!fitsHttp1Quote(this)) {
         setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...projected, extensions: paymentExtensions }));
       }
