@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 
+const OWNER_PAYMENT_HEADER = "x-samedaydesk-owner-payment";
+
 function headerValue(headers, name) {
   if (!headers) return "";
   if (typeof headers.get === "function") return String(headers.get(name) || "");
@@ -17,6 +19,31 @@ export function internalGatewayAuthorized(headers, expectedToken) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function ownerPaymentIntent(req) {
+  // HTTP field names are case-insensitive. A single value must match exactly
+  // after HTTP parsing. Reject duplicate fields, lists and array-valued input.
+  if (req.headersDistinct?.[OWNER_PAYMENT_HEADER]?.length > 1) return "invalid";
+  const values = typeof req.headers?.get === "function"
+    ? [req.headers.get(OWNER_PAYMENT_HEADER)].filter(value => value !== null)
+    : Object.entries(req.headers ?? {})
+      .filter(([name]) => name.toLowerCase() === OWNER_PAYMENT_HEADER)
+      .map(([, value]) => value);
+  if (values.length === 0) return "absent";
+  return values.length === 1 && values[0] === "required" ? "required" : "invalid";
+}
+
+function withInternalFreeDelivery(token, deliver) {
+  return function internalDelivery(req, res, next) {
+    if (!internalGatewayAuthorized(req.headers, token)) return next();
+    const intent = ownerPaymentIntent(req);
+    if (intent === "absent") return deliver(req, res);
+    if (intent === "required") return next();
+    res.set("Cache-Control", "no-store");
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    return res.status(400).json({ ok: false, code: "invalid_owner_payment_intent", charged: false });
+  };
+}
+
 export function createInternalOpportunityPreflightHandler({
   token,
   getPlatformHealthCard,
@@ -25,9 +52,7 @@ export function createInternalOpportunityPreflightHandler({
   if (typeof getPlatformHealthCard !== "function") throw new TypeError("getPlatformHealthCard is required");
   if (typeof opportunityPreflight !== "function") throw new TypeError("opportunityPreflight is required");
 
-  return async function internalOpportunityPreflight(req, res, next) {
-    if (!internalGatewayAuthorized(req.headers, token)) return next();
-
+  return withInternalFreeDelivery(token, async function internalOpportunityPreflight(req, res) {
     try {
       const platform = typeof req.query.platform === "string"
         ? req.query.platform.trim().toLowerCase()
@@ -52,7 +77,7 @@ export function createInternalOpportunityPreflightHandler({
         boundary: "No source-platform account, claim, bid, payment, or submission was touched.",
       });
     }
-  };
+  });
 }
 
 export function createInternalPaymentOfferPreflightHandler({
@@ -61,9 +86,7 @@ export function createInternalPaymentOfferPreflightHandler({
 }) {
   if (typeof paymentOfferPreflight !== "function") throw new TypeError("paymentOfferPreflight is required");
 
-  return async function internalPaymentOfferPreflight(req, res, next) {
-    if (!internalGatewayAuthorized(req.headers, token)) return next();
-
+  return withInternalFreeDelivery(token, async function internalPaymentOfferPreflight(req, res) {
     try {
       const result = await paymentOfferPreflight({ url: req.query.url });
       res.set("Cache-Control", "no-store");
@@ -95,7 +118,7 @@ export function createInternalPaymentOfferPreflightHandler({
         },
       });
     }
-  };
+  });
 }
 
 export function createInternalSolanaTransactionReceiptHandler({
@@ -104,9 +127,7 @@ export function createInternalSolanaTransactionReceiptHandler({
 }) {
   if (typeof solanaTransactionReceipt !== "function") throw new TypeError("solanaTransactionReceipt is required");
 
-  return async function internalSolanaTransactionReceipt(req, res, next) {
-    if (!internalGatewayAuthorized(req.headers, token)) return next();
-
+  return withInternalFreeDelivery(token, async function internalSolanaTransactionReceipt(req, res) {
     try {
       const result = await solanaTransactionReceipt(req.query);
       res.set("Cache-Control", "no-store");
@@ -129,5 +150,5 @@ export function createInternalSolanaTransactionReceiptHandler({
         charged: false,
       });
     }
-  };
+  });
 }
