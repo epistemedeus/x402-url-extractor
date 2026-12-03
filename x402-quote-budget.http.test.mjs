@@ -1155,6 +1155,49 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     if (parsed.length) assert.deepEqual(parsed, measuredRefresh);
   });
 
+  await t.test("configured surface-budget JSON envelope keeps typed decision on the literal EIN request", async (subtest) => {
+    const route = `${surface}?origin=https://ein.llc`;
+    const response = await request(base, route, headers);
+    const body = JSON.parse(response.body);
+    const receivedQuote = JSON.parse(Buffer.from(response.headers["payment-required"], "base64"));
+    const { sizeQuote } = await receiveWithReceiptSize(route, "GET", undefined, response, receivedQuote, body);
+    const fixture = received.get(`GET ${route}`);
+    // Reproduce the configured SDK's pre-help response. The lighter mounted
+    // quote already converted to problem+json, which is seven bytes shorter.
+    fixture.headers["content-type"] = "application/json; charset=utf-8";
+    const { value, ...wire } = summarizeQuoteHeaders(await receiveHeaderBlock(replayBase, route, publicHost, qa));
+    const quote = JSON.parse(Buffer.from(value, "base64"));
+    const { info, schema } = quote.extensions.bazaar;
+    const decision = schema.properties.output?.properties?.example?.properties?.decision;
+    subtest.diagnostic(JSON.stringify({ ...wire, ingressAllowance: 256, preHelpContentTypeBytes: 31,
+      resourceDescription: quote.resource.description, input: info.input, output: info.output, decision,
+      financialExtensionBytes: Object.fromEntries(Object.entries(sizeQuote.extensions).filter(([name]) => name !== "bazaar")
+        .map(([name, extension]) => [name, Buffer.byteLength(JSON.stringify(extension))])),
+    }));
+    assert.equal(quote.resource.description, "MCP/OpenAPI size");
+    assert.deepEqual(decision, { type: "string" });
+    assert.ok(wire.headerBlockBytes + 256 <= 6500);
+    assert.deepEqual(info.input, { type: "http", method: "GET", queryParams: { origin: "https://ein.llc" } });
+    assert.equal(schema.properties.input.properties.queryParams.properties.origin.format, "uri");
+    assert.equal(quote.resource.url, publicOrigin + route);
+    assert.deepEqual(quote.accepts, sizeQuote.accepts);
+    for (const [name, extension] of Object.entries(sizeQuote.extensions)) {
+      if (name !== "bazaar") assert.deepEqual(quote.extensions[name], extension);
+    }
+    assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
+    const echoed = { x402Version: 2, extensions: quote.extensions };
+    assert.deepEqual(retry.validateExtensions(sizeQuote, echoed), { valid: true });
+    const changed = structuredClone(echoed);
+    changed.extensions.bazaar.info.input.queryParams.origin = "https://example.com";
+    assert.equal(retry.validateExtensions(sizeQuote, changed).invalidReason, "extension_echo_mismatch");
+    const full = await request(replayBase, route, headers);
+    assert.equal(full.headers["www-authenticate"], response.headers["www-authenticate"]);
+    assert.equal(full.headers["access-control-expose-headers"], response.headers["access-control-expose-headers"]);
+    const discoveryLinks = header => header.split(/,\s*(?=<)/).filter(link => !link.endsWith('rel="help"'));
+    assert.deepEqual(discoveryLinks(full.headers.link), discoveryLinks(response.headers.link));
+    assert.deepEqual(JSON.parse(full.body), body);
+  });
+
   await t.test("the two published original GET examples remain valid with receipts", async (subtest) => {
     for (const path of [preflight, audit]) {
       const item = catalog.find(entry => entry.resource.routeTemplate === path && entry.request.method === "GET");

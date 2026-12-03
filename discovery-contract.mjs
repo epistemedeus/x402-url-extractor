@@ -45,6 +45,7 @@ const indexedHeaderExamples = new Map([
   ["GET /distribution/agent-surface-budget-audit", {
     queryParams: { origin: "https://ein.llc" },
     outputFields: ["decision"],
+    requiredQueryFallback: true,
   }],
   ["GET /read", { outputFields: ["url"] }],
 ]);
@@ -146,6 +147,7 @@ export function declareDiscoveryContract(config = {}) {
         ...(indexed && { indexed: {
           queryParams: indexed.queryParams,
           example: pickExampleFields(output.example, indexed.outputFields),
+          requiredQueryFallback: indexed.requiredQueryFallback,
           compactSchema: indexed.compactFields
             ? projectHeaderOutputSchema(output.example, outputSchema, indexed.compactFields)
             : undefined,

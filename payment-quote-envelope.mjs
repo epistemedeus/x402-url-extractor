@@ -153,11 +153,17 @@ export function* compactQuoteBazaar(bazaar) {
 }
 
 function* indexedQuoteBazaar(bazaar, profile) {
-  const { queryParams, example, compactSchema } = profile.indexed;
-  for (const outputSchema of [profile.schema, compactSchema].filter(Boolean)) {
+  const { queryParams, example, compactSchema, requiredQueryFallback } = profile.indexed;
+  const candidates = [{ outputSchema: profile.schema }];
+  if (compactSchema) candidates.push({ outputSchema: compactSchema });
+  if (requiredQueryFallback) candidates.push({ outputSchema: compactSchema ?? profile.schema, requiredQueryOnly: true });
+  for (const { outputSchema, requiredQueryOnly } of candidates) {
     const typed = typedQuoteBazaar(bazaar, outputSchema);
     if (!typed) return;
     if (queryParams) typed.info.input.queryParams = queryParams;
+    // Keep the required constructible request and typed result when the full
+    // input shape cannot share the configured dual-rail quote envelope.
+    if (requiredQueryOnly) keepRequiredFields(typed.info.input, typed.schema.properties.input, "queryParams");
     const withExample = {
       ...typed,
       info: { ...typed.info, output: { type: "json", format: "partial-example", example } },

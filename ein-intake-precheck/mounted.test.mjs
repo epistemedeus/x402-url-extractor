@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { decodePaymentRequiredHeader, decodePaymentResponseHeader, decodePayment
 import { Challenge } from "mppx";
 import { receiveHeaderBlock, summarizeQuoteHeaders } from "../test/http1-header-block.mjs";
 import { EIN_PRECHECK_PATH as path, prepareEinPrecheck } from "./index.mjs";
+import { classifyCommerceRoute } from "../commerce-events.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const host = "agents.samedaydesk.com";
@@ -19,6 +21,7 @@ const publicUrl = `https://${host}`;
 const network = "eip155:8453";
 const payer = "0x0000000000000000000000000000000000000042";
 const owner = "synthetic-owner-precheck-fixture-only";
+const ownerPaidHeaders = { "x-samedaydesk-internal": owner, "X-SameDayDesk-Owner-Payment": "required" };
 const buyerHeaders = {
   host, "x-forwarded-proto": "https", origin: "https://fixture.example",
   accept: "application/json", "user-agent": "SameDayDesk-Pilot-QA/1.0", "x-pilot-qa": "1",
@@ -50,15 +53,15 @@ before(async () => {
 async function startMerchant(now) {
   const upstream = `http://127.0.0.1:${facilitator.address().port}`;
   child = fork("server.js", [], {
-    cwd, execArgv: ["--import", "./test/fixtures/internal-owner-paid-intent-preload.mjs"],
+    cwd, execArgv: ["--import", "./test/fixtures/internal-owner-paid-intent-preload.mjs",
+      "--import", "./test/fixtures/wave8-unsigned-offer-preload.mjs"],
     env: {
       PORT: "0", PUBLIC_URL: publicUrl, NETWORK: network,
       FACILITATOR: "xpay", FACILITATOR_URL: upstream, RECOVERY_FIXTURE_URL: upstream,
       RECOVERY_CLOCK_MS: String(now), COMMERCE_DATA_DIR: dataDir,
       COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000", COMMERCE_INTERNAL_TOKEN: owner,
-      MPP_SECRET_KEY: "synthetic-mpp-precheck-fixture-only", X402_BUILDER_CODE: "b".repeat(32),
-      // Test issuer only. This never signs a buyer authorization or a real settlement.
-      RECEIPT_SIGNING_PRIVATE_KEY: `0x${"11".repeat(32)}`,
+      MPP_SECRET_KEY: "synthetic-mpp-precheck-fixture-only", X402_BUILDER_CODE: "b".repeat(11),
+      COMMERCE_PAYER_CLASSES: JSON.stringify([{ address: payer, class: "internal" }]),
     },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
@@ -105,21 +108,22 @@ async function send(route, { headers, method = "GET", body } = {}) {
   });
 }
 
-function assertQuote(response) {
+function assertQuote(response, route) {
   assert.equal(response.status, 402);
   const quote = decodePaymentRequiredHeader(response.headers["payment-required"]);
   const signedTerms = ({ scheme, network, asset, amount, payTo, maxTimeoutSeconds, extra: { name, version } }) =>
     ({ scheme, network, asset, amount, payTo, maxTimeoutSeconds, name, version });
   assert.deepEqual(quote.accepts.map(signedTerms), response.body.accepts.map(signedTerms));
-  assert.equal(quote.resource.url, publicUrl + path);
+  assert.equal(quote.resource.url, publicUrl + route);
+  assert.equal(response.body.resource.url, quote.resource.url);
   assert.equal(quote.resource.serviceName, "EIN.LLC");
   assert.equal(quote.resource.iconUrl, "https://ein.llc/apple-touch-icon.png");
   assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee"]);
   assert.equal(quote.accepts[0].amount, "1000");
   assert.equal(quote.accepts[0].network, network);
   assert.equal(quote.accepts[0].scheme, "exact");
-  assert.equal(quote.extensions["builder-code"].info.a, "b".repeat(32));
-  assert.ok(quote.extensions["offer-receipt"]);
+  assert.equal(quote.extensions["builder-code"].info.a, "b".repeat(11));
+  assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, quote.resource.url);
   assert.equal(quote.extensions.bazaar.info.input.method, "GET");
   assert.equal(validateDiscoveryExtension(quote.extensions.bazaar).valid, true);
   assert.equal(validateDiscoveryExtensionSpec(quote.extensions.bazaar).valid, true);
@@ -131,6 +135,9 @@ function assertQuote(response) {
   assert.equal(challenge.request.methodDetails.chainId, 8453);
   assert.equal(challenge.request.currency.toLowerCase(), quote.accepts[0].asset.toLowerCase());
   assert.equal(challenge.request.recipient.toLowerCase(), quote.accepts[0].payTo.toLowerCase());
+  const scopedUrl = new URL(publicUrl + route);
+  scopedUrl.searchParams.sort();
+  assert.equal(JSON.parse(Buffer.from(challenge.opaque, "base64url"))._mppx_scope, `GET ${scopedUrl.pathname}${scopedUrl.search}`);
   assert.equal(response.headers["access-control-allow-origin"], "*");
   assert.match(response.headers["access-control-expose-headers"], /Payment-Receipt/i);
   return quote;
@@ -144,8 +151,11 @@ test("mounted Base quote and both OpenAPI profiles agree with the actionable Baz
     }));
     t.diagnostic(JSON.stringify({ label, headerBlockBytes: raw.headerBlockBytes, paymentRequiredLineBytes: raw.lineBytes, ingressAllowance: 256 }));
     assert.ok(raw.headerBlockBytes + 256 <= 6500, `quote ${raw.headerBlockBytes}B + 256B allowance`);
+    assertQuote(await send(route), route);
   }
-  const quote = assertQuote(await send(newLlc));
+  const quote = assertQuote(await send(newLlc), newLlc);
+  const encoded = newLlc.replace("Wyoming", "%57yoming");
+  assertQuote(await send(encoded), encoded);
   const openApi = (await send("/openapi.json")).body.paths[path].get;
   const mpp = (await send("/openapi.mpp.json")).body.paths[path].get;
   assert.deepEqual(openApi["x-payment-info"].operation, mpp["x-payment-info"].operation);
@@ -184,11 +194,15 @@ test("missing, unsupported and ambiguous inputs stop before either rail and can 
   const bodyRefusal = await send(existing, { headers: { "content-type": "application/json", "content-length": "1" }, body: "{" });
   assert.equal(bodyRefusal.status, 400);
   assert.equal(bodyRefusal.body.charged, false);
+  const wrongHost = await send(existing, { headers: { host: "unowned.example", "payment-signature": "invalid-fixture" } });
+  assert.equal(wrongHost.status, 400);
+  assert.equal(wrongHost.headers["payment-required"], undefined);
+  assert.equal(wrongHost.headers["www-authenticate"], undefined);
   const head = await send(existing, { method: "HEAD", headers: { "payment-signature": "invalid-fixture" } });
   assert.equal(head.status, 405);
   assert.equal(head.headers["payment-required"], undefined);
   const corrected = newLlc.replace("Wyoming", "Tennessee&memberCount=20");
-  assertQuote(await send(corrected));
+  assertQuote(await send(corrected), corrected);
   const rejectedMpp = await send(corrected, { headers: { authorization: "Payment invalid-fixture" } });
   assert.equal(rejectedMpp.status, 402);
   assert.equal(rejectedMpp.headers["payment-receipt"], undefined);
@@ -198,16 +212,15 @@ test("missing, unsupported and ambiguous inputs stop before either rail and can 
 
 test("authorized owner opt-in reaches the ordinary 402 and existing unmarked internal delivery stays free", async () => {
   const internal = { "x-samedaydesk-internal": owner };
-  const paid = { ...internal, "X-SameDayDesk-Owner-Payment": "required" };
-  const ordinary = assertQuote(await send(newLlc));
-  assert.deepEqual(assertQuote(await send(newLlc, { headers: paid })).accepts, ordinary.accepts);
-  assert.deepEqual(assertQuote(await send(newLlc, { headers: internal })).accepts, ordinary.accepts);
+  const ordinary = assertQuote(await send(newLlc), newLlc);
+  assert.deepEqual(assertQuote(await send(newLlc, { headers: ownerPaidHeaders }), newLlc).accepts, ordinary.accepts);
+  assert.deepEqual(assertQuote(await send(newLlc, { headers: internal }), newLlc).accepts, ordinary.accepts);
   const oldRoute = "/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4";
   const oldInternal = await send(oldRoute, { headers: internal });
   assert.equal(oldInternal.status, 200);
   assert.equal(oldInternal.body.delivery.upstreamAuthenticated, true);
   assert.equal(oldInternal.headers["payment-required"], undefined);
-  const oldPaid = await send(oldRoute, { headers: paid });
+  const oldPaid = await send(oldRoute, { headers: ownerPaidHeaders });
   assert.equal(oldPaid.status, 402);
   assert.equal(decodePaymentRequiredHeader(oldPaid.headers["payment-required"]).accepts[0].amount, "50000");
 });
@@ -216,7 +229,7 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
   const cases = [[existing, 14900, 0], [newLlc, 29900, 10000]];
   const retained = [];
   for (const [i, [route, serviceCents, stateFeeCents]] of cases.entries()) {
-    const quote = assertQuote(await send(route));
+    const quote = assertQuote(await send(route), route);
     const accepted = quote.accepts[0];
     // Deliberately unauthentic bytes. Only the loopback stub can accept them.
     const signature = encodePaymentSignatureHeader({
@@ -232,7 +245,8 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
       },
     });
     const from = calls.length;
-    const paid = await send(route, { headers: { "payment-signature": signature } });
+    const paymentHeaders = { ...(i === 0 && ownerPaidHeaders), "payment-signature": signature };
+    const paid = await send(route, { headers: paymentHeaders });
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.equal(paid.body.scope, "precheck_only");
     assert.equal(paid.body.skillUrl, "https://ein.llc/skill.md");
@@ -244,25 +258,27 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
     assert.equal(paid.headers["cache-control"], "no-store, private");
     const settled = decodePaymentResponseHeader(paid.headers["payment-response"]);
     assert.equal(settled.transaction, tx);
-    assert.ok(settled.extensions?.["offer-receipt"]);
+    assert.equal(settled.extensions["offer-receipt"].info.receipt.payload.resourceUrl, publicUrl + route);
     const acceptedCalls = calls.slice(from);
     assert.deepEqual(acceptedCalls.map(call => call.path), ["/verify", "/settle"]);
     for (const { body } of acceptedCalls) {
-      assert.equal(body.paymentPayload.resource.url, publicUrl + path);
+      assert.equal(body.paymentPayload.resource.url, publicUrl + route);
       assert.equal(body.paymentPayload.resource.serviceName, "EIN.LLC");
       assert.equal(body.paymentRequirements.amount, "1000");
       assert.equal(body.paymentRequirements.payTo, accepted.payTo);
       assert.ok(extractDiscoveryInfo(body.paymentPayload, body.paymentRequirements, true));
     }
-    const recovered = await send(route, { headers: { "payment-signature": signature } });
+    const recovered = await send(route, { headers: paymentHeaders });
     assert.equal(recovered.status, 200);
     assert.deepEqual(recovered.body, paid.body);
     assert.equal(recovered.headers["x-payment-replay"], "hit");
-    const changedRequest = await send(route === existing ? newLlc : existing, { headers: { "payment-signature": signature } });
+    const differentQuery = route === existing ? newLlc : newLlc.replace("Wyoming", "Delaware");
+    const changedRequest = await send(differentQuery, { headers: paymentHeaders });
     assert.equal(changedRequest.status, 409);
+    assert.equal(changedRequest.body.error, "payment_identifier_request_conflict");
     assert.equal(changedRequest.body.charged, false);
     assert.equal(calls.length, from + 2);
-    retained.push({ route, signature, body: paid.body });
+    retained.push({ route, signature, paymentHeaders, body: paid.body });
   }
   await stopMerchant();
   await startMerchant(fixtureBeforeExpiry + 1000);
@@ -280,12 +296,64 @@ test("mocked x402 delivery returns EIN-only and formation estimates with canonic
   assert.equal(stalePayment.status, 503);
   assert.equal(stalePayment.body.charged, false);
   assert.equal(stalePayment.headers["payment-response"], undefined);
-  for (const { route, signature, body } of retained) {
-    const recovered = await send(route, { headers: { "payment-signature": signature } });
+  for (const { route, paymentHeaders, body } of retained) {
+    const recovered = await send(route, { headers: paymentHeaders });
     assert.equal(recovered.status, 200);
     assert.equal(recovered.headers["x-payment-replay"], "hit");
     assert.deepEqual(recovered.body, body);
   }
   assert.equal(calls.length, total);
   t.diagnostic(JSON.stringify({ loopbackVerify: 2, loopbackSettle: 2, paidReplayExtraSettlements: 0 }));
+
+  const summary = await send("/v0/commerce-demand.json");
+  assert.equal(summary.status, 200);
+  const { populations } = summary.body.trafficProvenance;
+  assert.equal(populations.verifiedInternal.paidSuccesses, 1);
+  assert.equal(populations.selfReportedOwnerMonitor.paidSuccesses, 1);
+  assert.equal(populations.unattributedExternal.paidSuccesses, 0);
+  assert.equal(summary.body.independentPaidSuccessActors, 0);
+  assert.equal(summary.body.paidSuccessActors, 0);
+
+  await stopMerchant();
+  const eventText = await readFile(join(dataDir, "commerce-events.ndjson"), "utf8");
+  const evidenceText = await readFile(join(dataDir, "commerce-paid-success-evidence.ndjson"), "utf8");
+  const events = eventText.trim().split("\n").map(line => JSON.parse(line)).filter(item => item.route === path);
+  const evidence = evidenceText.trim().split("\n").map(line => JSON.parse(line)).filter(item => item.route === path);
+  const paidEvents = events.filter(row => row.result === "paid_success");
+  assert.equal(paidEvents.length, 2);
+  assert.equal(events.filter(row => row.result === "replay_success").length, 4);
+  assert.equal(events.filter(row => row.result === "validation_failure" && row.status === 409).length, 2);
+  assert.ok(events.some(row => row.result === "challenge" && row.paymentPresent));
+  assert.ok(events.some(row => row.result === "service_failure" && row.status === 503));
+  assert.equal(evidence.length, 2);
+  assert.deepEqual(evidence.map(row => row.id).sort(), paidEvents.map(row => row.id).sort());
+  assert.deepEqual(evidence.map(row => row.originClass).sort(), ["internal", "owner_monitor"]);
+  assert.deepEqual(evidence.map(row => row.requestDigest).sort(), [evidenceRequestDigest(existing), evidenceRequestDigest(newLlc)].sort());
+  for (const row of evidence) {
+    assert.equal(row.payerClass, "internal");
+    assert.equal(row.paymentProtocol, "x402");
+    assert.match(row.credentialFingerprint, /^[0-9a-f]{64}$/);
+    assert.match(row.responseDigest, /^[0-9a-f]{64}$/);
+  }
+  for (const raw of [owner, payer, "SameDayDesk-Pilot-QA/1.0", "customerData", "synthetic-value", newLlc, existing,
+    ...retained.map(item => item.signature), "ein_precheck_fixture_0000", "EIN.LLC with a verified email"]) {
+    assert.ok(!eventText.includes(raw) && !evidenceText.includes(raw) && !JSON.stringify(summary.body).includes(raw));
+  }
+  assert.ok(!JSON.stringify(summary.body).includes(tx));
+  t.diagnostic(JSON.stringify({ internalPaidEvidence: 1, ownerMonitorPaidEvidence: 1, externalPaidSuccesses: 0,
+    replayEvents: 4, replayEvidence: 0, privateRequestBinding: "sha256", rawInputRetained: false }));
+});
+
+function evidenceRequestDigest(target) {
+  const hash = createHash("sha256").update("samedaydesk.commerce-paid-success-evidence.request.v1\0");
+  for (const part of ["GET", target, ""]) {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(Buffer.byteLength(part)));
+    hash.update(length).update(part);
+  }
+  return hash.digest("hex");
+}
+
+test("ordinary telemetry classifies the exact precheck as paid", () => {
+  assert.deepEqual(classifyCommerceRoute(path), { route: path, kind: "paid", matched: true });
 });
