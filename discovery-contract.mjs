@@ -25,6 +25,30 @@ const headerOutputFields = new Map([
 ]);
 const nullableHeaderOutputFields = new Set(["company.name", "summary.aiReadinessScore", "summary.grade"]);
 
+// These are fixed public examples. Never copy the caller's inputs into an
+// indexed declaration. All optional input fields remain in the quote schema.
+const indexedHeaderExamples = new Map([
+  ["GET /commerce/payment-offer-preflight", {
+    queryParams: { url: "https://agents.samedaydesk.com/read?url=https://example.com" },
+    outputFields: ["decision", "offerCount"],
+  }],
+  ["GET /commerce/seller-integrity-audit", {
+    queryParams: { origin: "https://ein.llc", route: "/mcp" },
+    outputFields: ["decision"],
+  }],
+  ["GET /chain/transaction-receipt", { outputFields: ["decision"] }],
+  ["GET /commerce/contract-qualified-search", {
+    queryParams: { query: "page reader", requiredPaths: "markdown" },
+    outputFields: ["decision"],
+    compactFields: ["decision"],
+  }],
+  ["GET /distribution/agent-surface-budget-audit", {
+    queryParams: { origin: "https://ein.llc" },
+    outputFields: ["decision"],
+  }],
+  ["GET /read", { outputFields: ["url"] }],
+]);
+
 function pickExampleFields(example, fields) {
   return Object.fromEntries(fields.map((field) => {
     if (!Object.hasOwn(example, field)) throw new Error(`Missing discovery example field ${field}`);
@@ -115,9 +139,17 @@ export function declareDiscoveryContract(config = {}) {
     requestContracts.set(routeKey, structuredClone({ example: extension.info.input, schema: extension.schema.properties.input }));
     const headerFields = headerOutputFields.get(routeKey);
     if (headerFields) {
+      const indexed = indexedHeaderExamples.get(routeKey);
       headerProfiles.set(routeKey, {
         input: structuredClone(extension.info.input),
         schema: projectHeaderOutputSchema(output.example, outputSchema, headerFields),
+        ...(indexed && { indexed: {
+          queryParams: indexed.queryParams,
+          example: pickExampleFields(output.example, indexed.outputFields),
+          compactSchema: indexed.compactFields
+            ? projectHeaderOutputSchema(output.example, outputSchema, indexed.compactFields)
+            : undefined,
+        } }),
       });
     }
   }
@@ -133,13 +165,13 @@ export function getDiscoveryQuoteOutput(resourceUrl, method) {
   }
 }
 
-export function getDiscoveryHeaderOutputSchema(path, method) {
-  return headerProfiles.get(`${method} ${path}`)?.schema;
+export function getDiscoveryHeaderProfile(path, method) {
+  return headerProfiles.get(`${method} ${path}`);
 }
 
-export function getDiscoveryHeaderOutputSchemaForInput(input) {
+export function getDiscoveryHeaderProfileForInput(input) {
   for (const profile of headerProfiles.values()) {
-    if (isDeepStrictEqual(profile.input, input)) return profile.schema;
+    if (isDeepStrictEqual(profile.input, input)) return profile;
   }
 }
 

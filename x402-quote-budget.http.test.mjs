@@ -55,6 +55,21 @@ const nearLimitTarget = `${publicOrigin}/catalog/${"a".repeat(1850)}`;
 const searchQuery = "service domain ownership code provenance";
 const target = `${publicOrigin}/extract?url=https%3A%2F%2Fexample.com`;
 const resource = (route, query) => `${route}?${new URLSearchParams(query)}`;
+const wave8Profiles = [
+  { path: preflight, query: { url: `${publicOrigin}/read?url=https://example.com` },
+    description: "x402 preflight for 402 PAYMENT-REQUIRED offers and MPP parity.", outputField: "decision", amount: "5000" },
+  { path: audit, query: { origin: "https://ein.llc", route: "/mcp" },
+    description: "Audit x402 seller terms and schemas.", outputField: "decision", amount: "10000" },
+  { path: "/chain/transaction-receipt",
+    query: { transactionHash: "0xcfcbb367fecf27052db9ca855e5146e99cacbce1cab94f20f9f95a74170a8987" },
+    description: "Verify Base or Ethereum transaction receipts.", outputField: "decision", amount: "2000" },
+  { path: search, query: { query: "page reader", requiredPaths: "markdown" },
+    description: "Find paid APIs by required JSON outputs.", outputField: "decision", amount: "10000" },
+  { path: surface, query: { origin: "https://ein.llc" }, exactRoute: `${surface}?origin=https://ein.llc`,
+    description: "MCP/OpenAPI size", outputField: "decision", amount: "10000" },
+  { path: "/read", query: { url: "https://example.com" },
+    description: "Read a public URL as Markdown.", outputField: "markdown", amount: "5000" },
+];
 const complete = [
   ["extract", resource(extract, { url: "https://example.com" })],
   ["audit required inputs", resource(audit, { origin: publicOrigin, route: preflight })],
@@ -232,10 +247,13 @@ async function pythonQuotes(base, host, cases) {
   return JSON.parse(stdout).responses;
 }
 
-function assertRequestProjection(header, full) {
+function assertRequestProjection(header, full, quoteResource) {
   assert.equal(validateDiscoveryExtension(header).valid, true);
   const source = full.info.input;
   const actual = header.info.input;
+  const indexed = wave8Profiles.find(profile => profile.description === quoteResource.description
+    && profile.path === new URL(quoteResource.url).pathname);
+  if (indexed) assert.deepEqual(actual.queryParams, indexed.query);
   assert.equal(validateDiscoveryExtension({ ...full, info: { ...full.info, input: actual } }).valid, true);
   const withoutDescriptions = value => JSON.parse(JSON.stringify(value,
     (key, entry) => key === "description" && typeof entry === "string" ? undefined : entry));
@@ -250,8 +268,9 @@ function assertRequestProjection(header, full) {
     if (!sourceSchema || !source[container]) continue;
     const schema = inputSchema.properties[container];
     assert.deepEqual(schema.required, sourceSchema.required);
+    const expectedExample = container === "queryParams" && indexed ? indexed.query : source[container];
     for (const [name, value] of Object.entries(actual[container])) {
-      assert.deepEqual(value, source[container][name]);
+      assert.deepEqual(value, expectedExample[name]);
     }
     for (const [name, field] of Object.entries(schema.properties)) {
       assert.deepEqual(withoutDescriptions(field), withoutDescriptions(sourceSchema.properties[name]));
@@ -265,7 +284,7 @@ function assertDiscovery(quote, legacy, indexed, keys, action) {
   assert.deepEqual(validateBazaarContract(fullBazaar), { valid: true, findings: [] });
   assert.deepEqual({ ...quote.extensions, bazaar: fullBazaar }, legacy.extensions);
   assert.deepEqual(indexed.discoveryInfo, bazaar.info);
-  assertRequestProjection(bazaar, fullBazaar);
+  assertRequestProjection(bazaar, fullBazaar, quote.resource);
   if (keys && indexed.discoveryInfo.output?.example) {
     assert.deepEqual(Object.keys(indexed.discoveryInfo.output.example), keys);
     assert.equal(indexed.discoveryInfo.output.format, "partial-example");
@@ -540,10 +559,9 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     const isPost = options?.method === "POST";
     const container = isPost ? "body" : "queryParams";
     const schema = discovery.schema.properties.input;
-    assertRequestProjection(discovery, legacy.extensions.bazaar);
+    assertRequestProjection(discovery, legacy.extensions.bazaar, quote.resource);
     assert.equal(discovery.info.input.method, isPost ? "POST" : "GET");
     if (isPost) assert.equal(discovery.info.input.bodyType, "json");
-    assert.equal(discovery.info.input[container].url, new URL(publicOrigin + publishedPreflight).searchParams.get("url"));
     assert.ok(schema.required.includes(container));
     assert.ok(schema.properties[container].required.includes("url"));
     assert.equal(schema.properties[container].properties.url.maxLength, 2048);
@@ -803,7 +821,7 @@ test("published examples give bounded header-only discovery or an uncharged budg
           const quote = JSON.parse(Buffer.from(value, "base64"));
           assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
           assert.equal(quote.extensions.bazaar.info.input.method, item.request.method);
-          assertRequestProjection(quote.extensions.bazaar, body.extensions.bazaar);
+          assertRequestProjection(quote.extensions.bazaar, body.extensions.bazaar, quote.resource);
           assert.equal(new URL(quote.resource.url, publicOrigin).href, url.href);
           if (url.pathname === audit) assert.equal(body.resource.description, item.resource.description);
           assert.equal(quote.accepts.length, item.accepts.length);
@@ -1071,6 +1089,71 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   }
   const replayPython = await pythonQuotes(replayBase, publicHost, cases);
   if (replayPython.length) assert.deepEqual(replayPython, measured);
+
+  await t.test("Wave8 public purchase inputs carry indexed descriptions with their typed quote", async (subtest) => {
+    const refresh = wave8Profiles.map(profile => ({ ...profile, route: profile.exactRoute ?? resource(profile.path, profile.query) }));
+    const measuredRefresh = [];
+    for (const { path, route, query, description, outputField, amount } of refresh) {
+      await subtest.test(path, async (example) => {
+        const response = await request(base, route, headers);
+        assert.equal(response.status, 402);
+        const body = JSON.parse(response.body);
+        const quote = JSON.parse(Buffer.from(response.headers["payment-required"], "base64"));
+        const { sizeQuote, raw } = await receiveWithReceiptSize(route, "GET", undefined, response, quote, body);
+        const { value, ...wire } = summarizeQuoteHeaders(raw);
+        measuredRefresh.push(wire);
+        const exact = JSON.parse(Buffer.from(value, "base64"));
+        const extension = exact.extensions.bazaar;
+        const outputSchema = extension.schema.properties.output?.properties.example;
+        example.diagnostic(JSON.stringify({
+          refreshResource: exact.resource.url, ...wire, description: exact.resource.description,
+          amountAtomic: exact.accepts[0].amount, method: extension.info.input.method, inputExample: extension.info.input,
+          inputSchema: extension.schema.properties.input, outputSchema, infoOutput: extension.info.output,
+        }));
+        assert.equal(quote.resource.description, description);
+        assert.equal(exact.resource.description, description);
+        assert.ok(Buffer.byteLength(description) < 500);
+        assert.equal(exact.resource.url, publicOrigin + route);
+        assert.equal(exact.accepts[0].amount, amount);
+        assert.deepEqual(exact.accepts, sizeQuote.accepts);
+        assert.ok(wire.headerBlockBytes + 192 <= 6500);
+        assert.ok(wire.lineBytes <= 8190);
+        assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
+        assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
+        assert.ok(outputSchema?.properties[outputField]?.type);
+        assert.deepEqual(extension.info.input.queryParams, query);
+        assert.deepEqual(compactInputAnnotations(extension.schema.properties.input.properties.queryParams),
+          compactInputAnnotations(body.extensions.bazaar.schema.properties.input.properties.queryParams));
+        for (const [key, ext] of Object.entries(sizeQuote.extensions)) {
+          if (key !== "bazaar") assert.deepEqual(exact.extensions[key], ext);
+        }
+        const staged = await request(replayBase, route, headers);
+        assert.equal(staged.headers["www-authenticate"], response.headers["www-authenticate"]);
+        assert.equal(staged.headers["access-control-expose-headers"], response.headers["access-control-expose-headers"]);
+        assert.deepEqual(JSON.parse(staged.body), body);
+
+        const client = x402Client.fromConfig({
+          schemes: [{ network, client: {
+            scheme: "exact",
+            createPaymentPayload: async (x402Version) => ({ x402Version, payload: { fixture: true } }),
+          } }],
+          spendControls: { allowedAssets: [{ network, asset: CHAIN_CONFIGS.base.usdc, maxAmountPerPayment: amount }] },
+        });
+        const echo = await client.createPaymentPayload(exact);
+        const extracted = extractDiscoveryInfo(echo, exact.accepts[0]);
+        assert.equal(extracted.description, description);
+        assert.equal(extracted.resourceUrl, publicOrigin + path);
+        assert.equal(extracted.method, "GET");
+        assert.deepEqual(extracted.discoveryInfo.output, extension.info.output);
+        assert.deepEqual(retry.validateExtensions(sizeQuote, echo), { valid: true });
+        const changed = structuredClone(echo);
+        changed.extensions.bazaar.info.output.example = { changed: true };
+        assert.equal(retry.validateExtensions(sizeQuote, changed).invalidReason, "extension_echo_mismatch");
+      });
+    }
+    const parsed = await pythonQuotes(replayBase, publicHost, refresh.map(({ route }) => ["refresh", route]));
+    if (parsed.length) assert.deepEqual(parsed, measuredRefresh);
+  });
 
   await t.test("the two published original GET examples remain valid with receipts", async (subtest) => {
     for (const path of [preflight, audit]) {
