@@ -1,6 +1,6 @@
 import { callerErrorWriter, isPilotQa, observeCallerError, operatorProbe } from "./caller-error-producer.mjs";
 
-import { PAYMENT_QUOTE_HTTP1_LIMIT } from "../payment-quote-envelope.mjs";
+import { PAYMENT_QUOTE_HTTP1_LIMIT, preparePaymentQuoteHeaders } from "../payment-quote-envelope.mjs";
 
 const write = callerErrorWriter("samedaydesk.com", process.env, fetch, surface => {
   console.warn("Commons caller-error count unavailable", surface);
@@ -85,19 +85,54 @@ function appendCommonsHelpLink(response, link, size) {
   return true;
 }
 
+function matchesAuditCredential(body) {
+  return body?.charged === false && body.help?.url === quickstart && body.help.fix === fixCredential &&
+    credentials.has(body.code);
+}
+
+function jsonBody(response, chunk, encoding) {
+  const contentType = String(response.getHeader("Content-Type") ?? "");
+  if (!/^application\/(?:problem\+)?json\b/i.test(contentType) ||
+      (typeof chunk !== "string" && !Buffer.isBuffer(chunk))) return;
+  try { return JSON.parse(Buffer.isBuffer(chunk) ? chunk.toString(typeof encoding === "string" ? encoding : "utf8") : chunk); }
+  catch { /* The existing response still owns unparseable bytes. */ }
+}
+
 export function appendGatewayHelpLink(req, res, next) {
   const path = req.path?.toLowerCase().replace(/\/+$/, "");
+  const auditGet = req.method === "GET" && path === auditPath;
+  if (auditGet) {
+    // The envelope runs before this end wrapper. Give it the exact Link
+    // before it selects and budgets the existing quote projection.
+    res[preparePaymentQuoteHeaders] = (chunk, encoding) => {
+      if (!matchesAuditCredential(jsonBody(res, chunk, encoding))) return;
+      const before = {
+        Link: res.getHeader("Link"),
+        "Content-Type": res.getHeader("Content-Type"),
+        "X-Powered-By": res.getHeader("X-Powered-By"),
+      };
+      const links = [before.Link].flat().filter(value => value !== undefined);
+      if (!String(before.Link ?? "").includes(auditCredentialLink)) links.push(auditCredentialLink);
+      // Keep every link-value in one list field and omit the Express banner.
+      // This leaves room for the help link at the existing quote budget.
+      res.setHeader("Link", links.join(","));
+      res.setHeader("Content-Type", "application/problem+json");
+      res.removeHeader("X-Powered-By");
+      return () => {
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) res.removeHeader(name);
+          else res.setHeader(name, value);
+        }
+      };
+    };
+  }
   const inputGuard = (req.method === "GET" && [auditPath, "/extract", "/read"].includes(path)) ||
     (req.method === "POST" && path === "/extract/batch");
   const send = res.end;
   res.end = function endWithHelp(chunk, encoding) {
     const contentType = String(this.getHeader("Content-Type") ?? "");
-    if ((this.statusCode === 402 || this.statusCode === 400 && inputGuard) && !this.headersSent
-        && /^application\/(?:problem\+)?json\b/i.test(contentType)
-        && (typeof chunk === "string" || Buffer.isBuffer(chunk))) {
-      let body;
-      try { body = JSON.parse(Buffer.isBuffer(chunk) ? chunk.toString(typeof encoding === "string" ? encoding : "utf8") : chunk); }
-      catch { /* The existing response still owns unparseable bytes. */ }
+    if ((this.statusCode === 402 || this.statusCode === 400 && inputGuard) && !this.headersSent) {
+      const body = jsonBody(this, chunk, encoding);
       const help = body?.help;
       if (this.statusCode === 402 && help?.url === quickstart && (help.fix === checkTerms || help.fix === fixCredential)) {
         let size = headerBytes(this);
@@ -107,8 +142,7 @@ export function appendGatewayHelpLink(req, res, next) {
           this.setHeader("Content-Type", problemType);
           size += mediaTypeBytes;
         }
-        const matchedCredential = req.method === "GET" && path === auditPath && body.charged === false &&
-          help.fix === fixCredential && credentials.has(body.code);
+        const matchedCredential = auditGet && matchesAuditCredential(body);
         if (!matchedCredential || !appendCommonsHelpLink(this, auditCredentialLink, size)) {
           appendCommonsHelpLink(this, helpLink, size);
         }

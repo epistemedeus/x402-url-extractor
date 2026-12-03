@@ -945,7 +945,8 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   };
   const received = new Map();
   const replay = express();
-  replay.use(appendGatewayHelpLink);
+  replay.use((req, res, next) => req.get("x-fixture-without-help") === "1"
+    ? next() : appendGatewayHelpLink(req, res, next));
   replay.use(capPaymentQuoteEnvelope);
   replay.use(purchaseEvidenceHeaders({
     origin: publicOrigin,
@@ -957,7 +958,6 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     if (!fixture) return res.writeHead(404).end();
     res.statusCode = 402;
     for (const [name, value] of Object.entries(fixture.headers)) res.setHeader(name, value);
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Payment-Required", encodePaymentRequiredHeader(fixture.quote));
     res.end(fixture.body);
   });
@@ -965,10 +965,11 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   const replayBase = await listen(replayServer);
   t.after(() => close(replayServer));
   async function receiveWithReceiptSize(route, method, options, response, quote, body) {
-    const sizeQuote = { ...quote, resource: { ...body.resource }, extensions: { ...body.extensions } };
+    const sizeQuote = { ...quote, resource: { ...quote.resource, ...body.resource },
+      extensions: { ...quote.extensions, ...body.extensions } };
     sizeQuote.extensions["offer-receipt"] = await receiptSizeFixture(sizeQuote);
     const replayHeaders = Object.fromEntries(Object.entries(response.headers).filter(([name]) =>
-      ["access-control-allow-origin", "access-control-expose-headers", "cache-control", "content-length", "etag", "www-authenticate"].includes(name)));
+      ["access-control-allow-origin", "access-control-expose-headers", "cache-control", "content-length", "content-type", "etag", "www-authenticate"].includes(name)));
     received.set(`${method} ${route}`, { quote: sizeQuote, headers: replayHeaders, body: response.body });
     const raw = await receiveHeaderBlock(replayBase, route, publicHost, qa, options);
     return { sizeQuote, raw };
@@ -1087,6 +1088,66 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
       assert.ok(wire.lineBytes <= 8190);
       subtest.diagnostic(JSON.stringify({ originalPublishedExample: url.href, ...wire }));
     }
+  });
+
+  await t.test("late credential refusal delivers exact Commons help alongside the complete quote", async (subtest) => {
+    const item = catalog.find(entry => entry.resource.routeTemplate === audit && entry.request.method === "GET");
+    const url = new URL(item.resource.url);
+    const route = url.pathname + url.search;
+    const invalid = { ...headers, "payment-signature": "not-base64" };
+    const before = await request(base, route, headers);
+    const refusal = await request(base, route, invalid);
+    const recovered = await request(base, route, headers);
+    const rawRefusal = await receiveHeaderBlock(base, route, publicHost, { ...qa, "payment-signature": "not-base64" });
+    const body = JSON.parse(refusal.body);
+    const quote = JSON.parse(Buffer.from(refusal.headers["payment-required"], "base64"));
+    const help = '<https://api.neomorphic.io/api/v1/knowledge/ku_3e6b3d2ce3a16ec8d2f05811e8197afa>; rel="help"';
+    const { sizeQuote, raw } = await receiveWithReceiptSize(route, "GET", undefined, refusal, quote, body);
+    const sized = await request(replayBase, route, invalid);
+    const priorRaw = await receiveHeaderBlock(replayBase, route, publicHost, { ...qa, "x-fixture-without-help": "1" });
+    const prior = await request(replayBase, route, { ...invalid, "x-fixture-without-help": "1" });
+    const wire = summarizeQuoteHeaders(raw);
+    const helpLinks = response => response.headers.link?.match(/<[^>]+>; rel="help"/g) ?? [];
+    subtest.diagnostic(JSON.stringify({ priorReceiptSizedHeaderBytes: priorRaw.length, mountedHeaderBytes: rawRefusal.length,
+      receiptSizedHeaderBytes: raw.length, mountedHelp: helpLinks(refusal), receiptSizedHelp: helpLinks(sized) }));
+
+    for (const response of [refusal, sized]) {
+      assert.equal(response.status, 402);
+      const problem = JSON.parse(response.body);
+      assert.equal(problem.code, "invalid_payment_signature");
+      assert.equal(problem.error, "PAYMENT-SIGNATURE must contain a readable x402 version 2 credential.");
+      assert.equal(problem.charged, false);
+      assert.deepEqual(problem.help, body.help);
+      assert.ok(!response.body.includes("not-base64"));
+      assert.match(response.headers["content-type"], /^application\/problem\+json\b/);
+      assert.equal(response.headers["access-control-allow-origin"], "*");
+      assert.match(response.headers["access-control-expose-headers"], /PAYMENT-RECEIPT/i);
+      assert.equal(response.headers["www-authenticate"], refusal.headers["www-authenticate"]);
+      assert.deepEqual(helpLinks(response), [help]);
+    }
+    const otherLinks = response => response.headers.link?.split(/,\s*(?=<)/).filter(link => !link.endsWith('rel="help"'));
+    assert.deepEqual(otherLinks(sized), otherLinks(prior));
+    assert.deepEqual(otherLinks(prior), otherLinks(refusal));
+    assert.deepEqual(otherLinks(refusal), otherLinks(before));
+    assert.deepEqual(JSON.parse(sized.body), JSON.parse(prior.body));
+    assert.deepEqual(JSON.parse(sized.body), body);
+    assert.ok(rawRefusal.length < 6500 && wire.headerBlockBytes < 6500);
+    assert.ok(wire.headerBlockBytes + 192 <= 6500);
+    assert.deepEqual(validatePaymentRequiredHeader(wire.value), { valid: true, errors: [] });
+    const sizedQuote = JSON.parse(Buffer.from(wire.value, "base64"));
+    const priorQuote = JSON.parse(Buffer.from(summarizeQuoteHeaders(priorRaw).value, "base64"));
+    assert.deepEqual(sizedQuote, priorQuote);
+    assert.equal(sizedQuote.resource.url, url.href);
+    assert.deepEqual(sizedQuote.accepts, sizeQuote.accepts);
+    for (const [key, extension] of Object.entries(sizeQuote.extensions)) {
+      if (key !== "bazaar") assert.deepEqual(sizedQuote.extensions[key], extension);
+    }
+    assert.equal(retry.validateExtensions(sizeQuote, { x402Version: 2, extensions: sizedQuote.extensions }).valid, true);
+    assert.equal(Challenge.verify(Challenge.deserialize(sized.headers["www-authenticate"]), { secretKey: fixtureMppSecret }), true);
+    assert.equal(before.status, 402);
+    assert.equal(recovered.status, 402);
+    assert.equal(recovered.headers["payment-required"], before.headers["payment-required"]);
+    assert.deepEqual(verified, []);
   });
 
   await t.test("a long preflight request uses its normal JSON POST alternative", async (subtest) => {
