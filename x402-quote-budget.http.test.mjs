@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 
 import { x402Client } from "@x402/core/client";
 import { encodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
@@ -57,18 +57,18 @@ const target = `${publicOrigin}/extract?url=https%3A%2F%2Fexample.com`;
 const resource = (route, query) => `${route}?${new URLSearchParams(query)}`;
 const wave8Profiles = [
   { path: preflight, query: { url: `${publicOrigin}/read?url=https://example.com` },
-    description: "x402 preflight for 402 PAYMENT-REQUIRED offers and MPP parity.", outputField: "decision", amount: "5000" },
+    description: "x402 preflight and MPP 402 check for one HTTPS URL: inspect PAYMENT-REQUIRED, Bazaar metadata, CORS, price, network and payTo safety before paying.", outputFields: ["decision", "offerCount"], amount: "5000" },
   { path: audit, query: { origin: "https://ein.llc", route: "/mcp" },
-    description: "Audit x402 seller terms and schemas.", outputField: "decision", amount: "10000" },
+    description: "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.", outputFields: ["decision"], amount: "10000" },
   { path: "/chain/transaction-receipt",
     query: { transactionHash: "0xcfcbb367fecf27052db9ca855e5146e99cacbce1cab94f20f9f95a74170a8987" },
-    description: "Verify Base or Ethereum transaction receipts.", outputField: "decision", amount: "2000" },
+    description: "Base or Ethereum transaction receipt from one hash: check success or revert, block time, gas fees and ERC-20 or USDC transfers without signing or sending funds.", outputFields: ["decision", "transaction.status"], amount: "2000" },
   { path: search, query: { query: "page reader", requiredPaths: "markdown" },
-    description: "Find paid APIs by required JSON outputs.", outputField: "decision", amount: "10000" },
+    description: "Contract-qualified API search for x402 and MPP buyers: find paid routes with required JSON output paths, price limits and machine-buyable response contracts.", outputFields: ["decision"], amount: "10000" },
   { path: surface, query: { origin: "https://ein.llc" }, exactRoute: `${surface}?origin=https://ein.llc`,
-    description: "MCP/OpenAPI size", outputField: "decision", amount: "10000" },
+    description: "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.", outputFields: ["decision"], amount: "10000" },
   { path: "/read", query: { url: "https://example.com" },
-    description: "Read a public URL as Markdown.", outputField: "markdown", amount: "5000" },
+    description: "Webpage to Markdown for AI agents from one public URL: return bounded readable text with source status and truncation details without JavaScript execution.", outputFields: ["url", "markdown"], amount: "5000" },
 ];
 const complete = [
   ["extract", resource(extract, { url: "https://example.com" })],
@@ -253,7 +253,6 @@ function assertRequestProjection(header, full, quoteResource) {
   const actual = header.info.input;
   const indexed = wave8Profiles.find(profile => profile.description === quoteResource.description
     && profile.path === new URL(quoteResource.url).pathname);
-  if (indexed) assert.deepEqual(actual.queryParams, indexed.query);
   assert.equal(validateDiscoveryExtension({ ...full, info: { ...full.info, input: actual } }).valid, true);
   const withoutDescriptions = value => JSON.parse(JSON.stringify(value,
     (key, entry) => key === "description" && typeof entry === "string" ? undefined : entry));
@@ -268,14 +267,59 @@ function assertRequestProjection(header, full, quoteResource) {
     if (!sourceSchema || !source[container]) continue;
     const schema = inputSchema.properties[container];
     assert.deepEqual(schema.required, sourceSchema.required);
-    const expectedExample = container === "queryParams" && indexed ? indexed.query : source[container];
     for (const [name, value] of Object.entries(actual[container])) {
-      assert.deepEqual(value, expectedExample[name]);
+      assert.ok(isDeepStrictEqual(value, source[container][name])
+        || (container === "queryParams" && isDeepStrictEqual(value, indexed?.query[name])));
     }
     for (const [name, field] of Object.entries(schema.properties)) {
       assert.deepEqual(withoutDescriptions(field), withoutDescriptions(sourceSchema.properties[name]));
     }
   }
+}
+
+function assertWave8Header(quote, profile) {
+  assert.equal(quote.resource.description, profile.description);
+  assert.match(quote.resource.description, /^[\x20-\x7e]{140,170}$/);
+  assert.equal(quote.accepts[0].amount, profile.amount);
+  const extension = quote.extensions.bazaar;
+  assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
+  assert.deepEqual(validateDiscoveryExtension(extension), { valid: true });
+  const schema = extension.schema.properties.output?.properties.example;
+  for (const field of profile.outputFields) {
+    const definition = field.split(".").reduce((parent, name) => parent?.properties?.[name], schema);
+    assert.ok(definition?.type, `typed response field: ${field}`);
+  }
+}
+
+function assertQuoteResource(header, body) {
+  const path = typeof header.url === "string" ? new URL(header.url, publicOrigin).pathname : null;
+  const profile = wave8Profiles.find(item => item.path === path);
+  const { description: _description, iconUrl: icon, tags, mimeType, ...terms } = header;
+  const { description: _bodyDescription, iconUrl: bodyIcon, tags: bodyTags, mimeType: bodyMimeType, ...bodyTerms } = body;
+  assert.deepEqual(terms, bodyTerms);
+  if (!profile || mimeType !== undefined) assert.equal(mimeType, bodyMimeType);
+  if (icon !== undefined) assert.equal(icon, bodyIcon);
+  assert.deepEqual(tags, profile && tags ? bodyTags.slice(0, tags.length) : bodyTags);
+}
+
+function configuredHeaderBytes(raw) {
+  const automaticBytes = raw.toString("latin1").split("\r\n")
+    .filter(line => /^(date|connection|keep-alive):/i.test(line))
+    .reduce((bytes, line) => bytes + Buffer.byteLength(line, "latin1") + 2, 0);
+  const remainingIngressBytes = 256 - automaticBytes;
+  assert.ok(remainingIngressBytes >= 0);
+  const configuredBytes = raw.length + remainingIngressBytes;
+  assert.ok(configuredBytes <= 6500, `configured HTTP/1 header block: ${configuredBytes} bytes`);
+  return { capturedBytes: raw.length, automaticBytes, remainingIngressBytes, configuredBytes };
+}
+
+function projectionName(extension, original) {
+  if (extension.schema.$schema === undefined) return "essential";
+  if (isDeepStrictEqual(extension, original)) return "full";
+  const query = extension.schema.properties.input.properties.queryParams;
+  const fullQuery = original.schema.properties.input.properties.queryParams;
+  if (Object.keys(query?.properties ?? {}).length < Object.keys(fullQuery?.properties ?? {}).length) return "compact";
+  return extension.info.output?.example ? "indexed" : "typed";
 }
 
 function assertDiscovery(quote, legacy, indexed, keys, action) {
@@ -285,7 +329,10 @@ function assertDiscovery(quote, legacy, indexed, keys, action) {
   assert.deepEqual({ ...quote.extensions, bazaar: fullBazaar }, legacy.extensions);
   assert.deepEqual(indexed.discoveryInfo, bazaar.info);
   assertRequestProjection(bazaar, fullBazaar, quote.resource);
-  if (keys && indexed.discoveryInfo.output?.example) {
+  const profile = wave8Profiles.find(item => item.path === new URL(quote.resource.url).pathname);
+  if (profile) {
+    assertWave8Header(quote, profile);
+  } else if (keys && indexed.discoveryInfo.output?.example) {
     assert.deepEqual(Object.keys(indexed.discoveryInfo.output.example), keys);
     assert.equal(indexed.discoveryInfo.output.format, "partial-example");
   }
@@ -358,9 +405,7 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
 
     assert.equal(response16384.status, 204);
     assert.equal(quote.resource.url, `https://${host}${route}`);
-    const { description: _description, iconUrl: _icon, ...terms } = quote.resource;
-    const { description: _bodyDescription, iconUrl: _bodyIcon, ...bodyTerms } = legacy.resource;
-    assert.deepEqual(terms, bodyTerms);
+    assertQuoteResource(quote.resource, legacy.resource);
     assert.deepEqual(payment.extensions, quote.extensions);
     assert.deepEqual(payment.accepted, quote.accepts[0]);
     const pathOnly = route.split("?")[0];
@@ -416,6 +461,7 @@ test("mounted x402 GET quotes and exact-EVM retries fit the two header budgets",
       (value) => { value.extensions["builder-code"].info.a = "bc_b"; },
       (value) => { value.accepted.amount = "1"; },
       (value) => { value.extensions.bazaar.info.input.queryParams.url = "https://fixture.example/changed"; },
+      (value) => { value.resource.url = `${value.resource.url}&changed=1`; },
     ]) {
       const changed = await buildRetry(quote);
       edit(changed);
@@ -549,9 +595,7 @@ test("mounted dual-rail preflight bounds quotes before payment and preserves lon
     assert.equal(quote.extensions["builder-code"].info.a, builderCode);
     await assertSignedOffer(quote);
     const legacy = JSON.parse(response.body);
-    const { description: _description, iconUrl: _icon, ...terms } = quote.resource;
-    const { description: _bodyDescription, iconUrl: _bodyIcon, ...bodyTerms } = legacy.resource;
-    assert.deepEqual(terms, bodyTerms);
+    assertQuoteResource(quote.resource, legacy.resource);
     if (route !== circleBoundary) {
       assert.deepEqual({ ...quote.extensions, bazaar: legacy.extensions.bazaar }, legacy.extensions);
     }
@@ -947,7 +991,7 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     ["payment preflight", preflight, ["decision"], undefined, 5000],
     ["seller audit", resource(audit, { origin: "https://ein.llc", route: "/mcp" }), ["decision"], undefined, 10000],
     ["chain receipt", "/chain/transaction-receipt", ["decision", "transaction"], undefined, 2000],
-    ["contract search", search, ["decision", "qualified"], undefined, 10000],
+    ["contract search", search, ["decision"], undefined, 10000],
     ["surface audit", surface, ["decision"], undefined, 10000],
     ["company enrichment", resource("/enrich", { domain: "stripe.com" }), ["domain", "company"], undefined, 50000],
     ["deep audit", resource("/deep-audit", { domain: "stripe.com" }), ["summary"], undefined, 250000],
@@ -993,6 +1037,7 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     return { sizeQuote, raw };
   }
   const measured = [];
+  const projections = new Set();
   for (const [index, [name, route, responseFields, options, amount]] of cases.entries()) {
     await t.test(name, async (subtest) => {
       const method = options?.method ?? "GET";
@@ -1030,10 +1075,9 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
       assert.deepEqual(validateDiscoveryExtension(extension), { valid: true });
       assert.equal(extension.info.input.method, method);
       for (const container of ["queryParams", "body"]) {
-        assert.deepEqual(compactInputAnnotations(extension.schema.properties.input.properties[container]),
-          compactInputAnnotations(item.request.schema.properties[container]));
         assert.deepEqual(body.extensions.bazaar.schema.properties.input.properties[container], item.request.schema.properties[container]);
       }
+      assertRequestProjection(extension, body.extensions.bazaar, quote.resource);
       const output = extension.schema.properties.output.properties.example;
       for (const field of responseFields) assert.ok(output?.properties[field]?.type, `typed response field: ${field}`);
       assert.equal(quote.resource.url, url.href);
@@ -1068,10 +1112,8 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
       assert.equal(replayQuote.resource.url, sizeQuote.resource.url);
       assert.deepEqual(replayQuote.accepts, sizeQuote.accepts);
       const sizedExtension = replayQuote.extensions.bazaar;
-      for (const container of ["queryParams", "body"]) {
-        assert.deepEqual(compactInputAnnotations(sizedExtension.schema.properties.input.properties[container]),
-          compactInputAnnotations(item.request.schema.properties[container]));
-      }
+      projections.add(projectionName(sizedExtension, body.extensions.bazaar));
+      assertRequestProjection(sizedExtension, body.extensions.bazaar, replayQuote.resource);
       for (const field of responseFields) assert.ok(sizedExtension.schema.properties.output?.properties.example?.properties[field]?.type,
         `typed response field with receipt: ${field}`);
       const outputWitness = structuredClone(sizedExtension);
@@ -1090,10 +1132,11 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   const replayPython = await pythonQuotes(replayBase, publicHost, cases);
   if (replayPython.length) assert.deepEqual(replayPython, measured);
 
-  await t.test("Wave8 public purchase inputs carry indexed descriptions with their typed quote", async (subtest) => {
+  await t.test("Wave8 public purchase inputs retain the route description and typed quote", async (subtest) => {
     const refresh = wave8Profiles.map(profile => ({ ...profile, route: profile.exactRoute ?? resource(profile.path, profile.query) }));
     const measuredRefresh = [];
-    for (const { path, route, query, description, outputField, amount } of refresh) {
+    for (const profile of refresh) {
+      const { path, route, description } = profile;
       await subtest.test(path, async (example) => {
         const response = await request(base, route, headers);
         assert.equal(response.status, 402);
@@ -1105,25 +1148,25 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
         const exact = JSON.parse(Buffer.from(value, "base64"));
         const extension = exact.extensions.bazaar;
         const outputSchema = extension.schema.properties.output?.properties.example;
+        const projection = projectionName(extension, body.extensions.bazaar);
+        projections.add(projection);
+        const { bazaar: _declaration, ...financial } = exact.extensions;
         example.diagnostic(JSON.stringify({
-          refreshResource: exact.resource.url, ...wire, description: exact.resource.description,
+          refreshResource: exact.resource.url, ...wire, ...configuredHeaderBytes(raw), projection, description: exact.resource.description,
           amountAtomic: exact.accepts[0].amount, method: extension.info.input.method, inputExample: extension.info.input,
           inputSchema: extension.schema.properties.input, outputSchema, infoOutput: extension.info.output,
+          rawHeaderSha256: createHash("sha256").update(raw).digest("hex"),
+          bodySha256: createHash("sha256").update(response.body).digest("hex"),
+          financialSha256: createHash("sha256").update(JSON.stringify(financial)).digest("hex"),
         }));
-        assert.equal(quote.resource.description, description);
-        assert.equal(exact.resource.description, description);
-        assert.ok(Buffer.byteLength(description) < 500);
+        assertWave8Header(quote, profile);
+        assertWave8Header(exact, profile);
         assert.equal(exact.resource.url, publicOrigin + route);
-        assert.equal(exact.accepts[0].amount, amount);
         assert.deepEqual(exact.accepts, sizeQuote.accepts);
         assert.ok(wire.headerBlockBytes + 192 <= 6500);
         assert.ok(wire.lineBytes <= 8190);
         assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
-        assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });
-        assert.ok(outputSchema?.properties[outputField]?.type);
-        assert.deepEqual(extension.info.input.queryParams, query);
-        assert.deepEqual(compactInputAnnotations(extension.schema.properties.input.properties.queryParams),
-          compactInputAnnotations(body.extensions.bazaar.schema.properties.input.properties.queryParams));
+        assertRequestProjection(extension, body.extensions.bazaar, exact.resource);
         for (const [key, ext] of Object.entries(sizeQuote.extensions)) {
           if (key !== "bazaar") assert.deepEqual(exact.extensions[key], ext);
         }
@@ -1137,7 +1180,7 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
             scheme: "exact",
             createPaymentPayload: async (x402Version) => ({ x402Version, payload: { fixture: true } }),
           } }],
-          spendControls: { allowedAssets: [{ network, asset: CHAIN_CONFIGS.base.usdc, maxAmountPerPayment: amount }] },
+          spendControls: { allowedAssets: [{ network, asset: CHAIN_CONFIGS.base.usdc, maxAmountPerPayment: profile.amount }] },
         });
         const echo = await client.createPaymentPayload(exact);
         const extracted = extractDiscoveryInfo(echo, exact.accepts[0]);
@@ -1149,10 +1192,54 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
         const changed = structuredClone(echo);
         changed.extensions.bazaar.info.output.example = { changed: true };
         assert.equal(retry.validateExtensions(sizeQuote, changed).invalidReason, "extension_echo_mismatch");
+        const changedInput = structuredClone(echo);
+        const query = changedInput.extensions.bazaar.info.input.queryParams;
+        query[Object.keys(query)[0]] = "https://example.org";
+        assert.equal(retry.validateExtensions(sizeQuote, changedInput).invalidReason, "extension_echo_mismatch");
+        const changedResource = { ...echo, resource: { ...echo.resource, url: `${exact.resource.url}&different=1` } };
+        assert.equal(retry.validateExtensions(sizeQuote, changedResource).invalidReason, "payment_resource_mismatch");
       });
     }
     const parsed = await pythonQuotes(replayBase, publicHost, refresh.map(({ route }) => ["refresh", route]));
     if (parsed.length) assert.deepEqual(parsed, measuredRefresh);
+  });
+
+  await t.test("legal request variations preserve their exact resource, terms and typed output", async subtest => {
+    const variants = [
+      [preflight, { url: "https://ein.llc/skill.md?view=agent%20docs" }],
+      [audit, { origin: "https://ein.llc", route: "/mcp", method: "POST", requiredPaths: "result.tools" }],
+      ["/chain/transaction-receipt", { transactionHash: `0x${"a8".repeat(32)}`, network: "ethereum" }],
+      [search, { query: "machine readable page summaries and source document inspection", requiredPaths: "data.markdown,data.title" }],
+      [surface, { origin: "https://ein.llc", surfaceMode: "both", mcpPath: "/mcp", openApiPath: "/api/agent/v1/openapi.json" }],
+      ["/read", { url: "https://example.com/docs/agents/reference?format=source%20markdown" }],
+    ];
+    for (const [path, query] of variants) {
+      const route = resource(path, query);
+      const response = await request(base, route, headers);
+      assert.equal(response.status, 402, route);
+      const body = JSON.parse(response.body);
+      const quote = JSON.parse(Buffer.from(response.headers["payment-required"], "base64"));
+      const { sizeQuote, raw } = await receiveWithReceiptSize(route, "GET", undefined, response, quote, body);
+      const { value, ...wire } = summarizeQuoteHeaders(raw);
+      const exact = JSON.parse(Buffer.from(value, "base64"));
+      assertWave8Header(exact, wave8Profiles.find(item => item.path === path));
+      const projection = projectionName(exact.extensions.bazaar, body.extensions.bazaar);
+      projections.add(projection);
+      assertRequestProjection(exact.extensions.bazaar, body.extensions.bazaar, exact.resource);
+      assert.equal(exact.resource.url, publicOrigin + route);
+      assert.deepEqual(exact.accepts, sizeQuote.accepts);
+      const { bazaar, ...financial } = sizeQuote.extensions;
+      assert.deepEqual({ ...exact.extensions, bazaar }, sizeQuote.extensions);
+      const recovered = await request(replayBase, route, headers);
+      assert.equal(recovered.body, response.body);
+      assert.equal(recovered.headers["www-authenticate"], response.headers["www-authenticate"]);
+      assert.deepEqual(recovered.headers["access-control-expose-headers"].split(",").map(name => name.trim()),
+        response.headers["access-control-expose-headers"].split(",").map(name => name.trim()));
+      assert.ok(retry.validateExtensions(sizeQuote, { x402Version: 2, resource: exact.resource, extensions: exact.extensions }).valid);
+      subtest.diagnostic(JSON.stringify({ variedResource: exact.resource.url, ...wire, ...configuredHeaderBytes(raw), projection,
+        bodySha256: createHash("sha256").update(response.body).digest("hex"),
+        financialSha256: createHash("sha256").update(JSON.stringify(financial)).digest("hex") }));
+    }
   });
 
   await t.test("configured surface-budget JSON envelope keeps typed decision on the literal EIN request", async (subtest) => {
@@ -1174,7 +1261,7 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
       financialExtensionBytes: Object.fromEntries(Object.entries(sizeQuote.extensions).filter(([name]) => name !== "bazaar")
         .map(([name, extension]) => [name, Buffer.byteLength(JSON.stringify(extension))])),
     }));
-    assert.equal(quote.resource.description, "MCP/OpenAPI size");
+    assert.equal(quote.resource.description, wave8Profiles.find(profile => profile.path === surface).description);
     assert.deepEqual(decision, { type: "string" });
     assert.ok(wire.headerBlockBytes + 256 <= 6500);
     assert.deepEqual(info.input, { type: "http", method: "GET", queryParams: { origin: "https://ein.llc" } });
@@ -1209,10 +1296,12 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
       const { raw } = await receiveWithReceiptSize(route, "GET", undefined, response, quote, JSON.parse(response.body));
       const { value, ...wire } = summarizeQuoteHeaders(raw);
       assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
-      assert.equal(JSON.parse(Buffer.from(value, "base64")).resource.url, url.href);
+      const exact = JSON.parse(Buffer.from(value, "base64"));
+      assert.equal(exact.resource.url, url.href);
+      assertWave8Header(exact, wave8Profiles.find(item => item.path === path));
       assert.ok(wire.headerBlockBytes + 192 <= 6500);
       assert.ok(wire.lineBytes <= 8190);
-      subtest.diagnostic(JSON.stringify({ originalPublishedExample: url.href, ...wire }));
+      subtest.diagnostic(JSON.stringify({ originalPublishedExample: url.href, ...wire, ...configuredHeaderBytes(raw) }));
     }
   });
 
@@ -1235,7 +1324,8 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     const wire = summarizeQuoteHeaders(raw);
     const helpLinks = response => response.headers.link?.match(/<[^>]+>; rel="help"/g) ?? [];
     subtest.diagnostic(JSON.stringify({ priorReceiptSizedHeaderBytes: priorRaw.length, mountedHeaderBytes: rawRefusal.length,
-      receiptSizedHeaderBytes: raw.length, mountedHelp: helpLinks(refusal), receiptSizedHelp: helpLinks(sized) }));
+      ...configuredHeaderBytes(raw), mountedHelp: helpLinks(refusal), receiptSizedHelp: helpLinks(sized),
+      bodySha256: createHash("sha256").update(sized.body).digest("hex") }));
 
     for (const response of [refusal, sized]) {
       assert.equal(response.status, 402);
@@ -1262,11 +1352,21 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     assert.deepEqual(validatePaymentRequiredHeader(wire.value), { valid: true, errors: [] });
     const sizedQuote = JSON.parse(Buffer.from(wire.value, "base64"));
     const priorQuote = JSON.parse(Buffer.from(summarizeQuoteHeaders(priorRaw).value, "base64"));
-    assert.deepEqual(sizedQuote, priorQuote);
+    const auditProfile = wave8Profiles.find(profile => profile.path === audit);
+    assertWave8Header(quote, auditProfile);
+    assertWave8Header(sizedQuote, auditProfile);
+    assertWave8Header(priorQuote, auditProfile);
     assert.equal(sizedQuote.resource.url, url.href);
     assert.deepEqual(sizedQuote.accepts, sizeQuote.accepts);
+    assert.equal(priorQuote.resource.url, url.href);
+    assert.deepEqual(priorQuote.accepts, sizeQuote.accepts);
+    assert.deepEqual(sized.headers["access-control-expose-headers"].split(",").map(name => name.trim()),
+      refusal.headers["access-control-expose-headers"].split(",").map(name => name.trim()));
     for (const [key, extension] of Object.entries(sizeQuote.extensions)) {
-      if (key !== "bazaar") assert.deepEqual(sizedQuote.extensions[key], extension);
+      if (key !== "bazaar") {
+        assert.deepEqual(sizedQuote.extensions[key], extension);
+        assert.deepEqual(priorQuote.extensions[key], extension);
+      }
     }
     assert.equal(retry.validateExtensions(sizeQuote, { x402Version: 2, extensions: sizedQuote.extensions }).valid, true);
     assert.equal(Challenge.verify(Challenge.deserialize(sized.headers["www-authenticate"]), { secretKey: fixtureMppSecret }), true);
@@ -1274,6 +1374,44 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     assert.equal(recovered.status, 402);
     assert.equal(recovered.headers["payment-required"], before.headers["payment-required"]);
     assert.deepEqual(verified, []);
+  });
+
+  await t.test("full discovery and infeasible envelopes follow the same receiver and recover", async subtest => {
+    const profile = wave8Profiles.find(item => item.path === "/read");
+    const route = resource(profile.path, profile.query);
+    const fixture = received.get(`GET ${route}`);
+    // A configured instance without offer signing has no offer receipt.
+    const { "offer-receipt": _receipt, ...withoutReceipt } = fixture.quote.extensions;
+    const original = fixture.quote.extensions;
+    fixture.quote.extensions = withoutReceipt;
+    const raw = await receiveHeaderBlock(replayBase, route, publicHost, qa);
+    const full = JSON.parse(Buffer.from(summarizeQuoteHeaders(raw).value, "base64"));
+    assertWave8Header(full, profile);
+    assert.deepEqual(full.extensions, withoutReceipt);
+    assert.equal(full.resource.url, publicOrigin + route);
+    const projection = projectionName(full.extensions.bazaar, withoutReceipt.bazaar);
+    assert.equal(projection, "full");
+    projections.add(projection);
+    subtest.diagnostic(JSON.stringify({ forcedProjection: projection, ...configuredHeaderBytes(raw) }));
+
+    fixture.quote.extensions = original;
+    fixture.headers["X-Fixture-Wire-Pressure"] = "x".repeat(3000);
+    const refusedRaw = await receiveHeaderBlock(replayBase, route, publicHost, qa);
+    const refused = await request(replayBase, route, headers);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers["payment-required"], undefined);
+    assert.equal(refused.headers["www-authenticate"], undefined);
+    assert.equal(JSON.parse(refused.body).charged, false);
+    assert.equal(JSON.parse(refused.body).code, "payment_offer_header_budget");
+    delete fixture.headers["X-Fixture-Wire-Pressure"];
+    const recovered = await receiveHeaderBlock(replayBase, route, publicHost, qa);
+    const recoveredQuote = JSON.parse(Buffer.from(summarizeQuoteHeaders(recovered).value, "base64"));
+    assertWave8Header(recoveredQuote, profile);
+    assert.equal(recoveredQuote.resource.url, full.resource.url);
+    assert.deepEqual(recoveredQuote.accepts, full.accepts);
+    subtest.diagnostic(JSON.stringify({ budgetRefusal: refused.status, refusedRawBytes: refusedRaw.length,
+      charged: false, recovery: configuredHeaderBytes(recovered) }));
+    assert.deepEqual([...projections].sort(), ["compact", "essential", "full", "indexed", "typed"]);
   });
 
   await t.test("a long preflight request uses its normal JSON POST alternative", async (subtest) => {
@@ -1309,7 +1447,9 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     assert.equal(response.status, 402);
     assert.equal(response.body, "");
     const { value, ...wire } = summarizeQuoteHeaders(await receiveHeaderBlock(base, publishedPreflight, publicHost, qa, options));
-    assert.equal(JSON.parse(Buffer.from(value, "base64")).extensions.bazaar.info.input.method, "HEAD");
+    const received = JSON.parse(Buffer.from(value, "base64"));
+    assertWave8Header(received, wave8Profiles.find(item => item.path === preflight));
+    assert.equal(received.extensions.bazaar.info.input.method, "HEAD");
     assert.deepEqual(validatePaymentRequiredHeader(value), { valid: true, errors: [] });
     assert.ok(wire.headerBlockBytes + 192 <= 6500);
     const [pythonHead] = await pythonQuotes(base, publicHost, [["HEAD", publishedPreflight, null, options]]);

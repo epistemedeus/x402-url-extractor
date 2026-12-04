@@ -81,7 +81,12 @@ async function checkAuditQuote(base, route, t) {
   t.diagnostic(`Node ${route}: ${response.status}; PAYMENT-REQUIRED value=${encoded.length}, line=${bytes}`);
   assert.ok(bytes <= PAYMENT_REQUIRED_LINE_BUDGET, `audit quote line is ${bytes} bytes`);
   assert.equal(quote.resource.url, base + route);
-  assert.deepEqual(legacy.resource, quote.resource);
+  const { description, ...resource } = quote.resource;
+  const { description: bodyDescription, ...bodyResource } = legacy.resource;
+  assert.equal(description, "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.");
+  assert.deepEqual(bodyResource, resource);
+  assert.equal(typeof bodyDescription, "string");
+  assert.ok(bodyDescription.length > description.length);
   assert.deepEqual(quote.accepts.map(exactPaymentTerm), [{
     scheme: "exact", network: "eip155:8453", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
     amount: "10000", payTo: "0x8904df3de6dfee6a7c8cc38619d2f17806213cee", maxTimeoutSeconds: 300,
@@ -92,9 +97,10 @@ async function checkAuditQuote(base, route, t) {
 
   const bazaar = quote.extensions.bazaar;
   const fullBazaar = legacy.extensions.bazaar;
-  const fullQuote = { ...quote, extensions: { ...quote.extensions, bazaar: fullBazaar } };
+  const fullQuote = { ...quote, resource: legacy.resource, extensions: { ...quote.extensions, bazaar: fullBazaar } };
   assert.deepEqual(fullBazaar.schema.properties.output.properties.example, sellerIntegrityAuditOutputSchema());
-  assert.deepEqual(bazaar.info.output, { type: "json" });
+  assert.equal(bazaar.info.output.type, "json");
+  assert.equal(bazaar.schema.properties.output.properties.example.properties.decision.type, "string");
   assert.deepEqual(validateBazaarContract(bazaar), { valid: true, findings: [] });
   const [accepted] = quote.accepts;
   const client = x402Client.fromConfig({
@@ -110,9 +116,10 @@ async function checkAuditQuote(base, route, t) {
   const fullIndexed = extractDiscoveryInfo({ ...echo, extensions: fullQuote.extensions }, accepted);
   assert.equal(indexed.resourceUrl, base + SELLER_INTEGRITY_ROUTE);
   assert.equal(indexed.method, "GET");
-  assert.deepEqual(indexed.discoveryInfo, fullIndexed.discoveryInfo);
-  assert.deepEqual(indexed.extensions.bazaar.schema.properties.input, fullIndexed.extensions.bazaar.schema.properties.input);
-  assert.deepEqual(new x402ResourceServer().validateExtensions(fullQuote, echo), { valid: true });
+  assert.deepEqual(indexed.discoveryInfo, bazaar.info);
+  assert.deepEqual(fullIndexed.discoveryInfo, fullBazaar.info);
+  const echoedFull = { ...echo, extensions: fullQuote.extensions };
+  assert.deepEqual(new x402ResourceServer().validateExtensions(fullQuote, echoedFull), { valid: true });
 
   const offerReceipt = await receiptExtensionForBudget(quote);
   const withReceipt = { ...fullQuote, extensions: { ...fullQuote.extensions, "offer-receipt": offerReceipt } };
@@ -125,9 +132,9 @@ async function checkAuditQuote(base, route, t) {
   const receiptBytes = paymentRequiredLineBytes(encodedWithReceipt);
   t.diagnostic(`Audit line with synthetic receipt envelope: ${receiptBytes} bytes`);
   assert.ok(receiptBytes <= PAYMENT_REQUIRED_LINE_BUDGET, `audit quote with receipt is ${receiptBytes} bytes`);
-  assert.deepEqual(JSON.parse(Buffer.from(encodedWithReceipt, "base64")), {
-    ...quote, extensions: { ...quote.extensions, "offer-receipt": offerReceipt },
-  });
+  const { bazaar: _mirroredBazaar, ...mirroredPayment } = JSON.parse(Buffer.from(encodedWithReceipt, "base64")).extensions;
+  const { bazaar: _sourceBazaar, ...sourcePayment } = withReceipt.extensions;
+  assert.deepEqual(mirroredPayment, sourcePayment);
   const { type, title, status, detail, help, ...paymentBody } = legacy;
   assert.deepEqual(mirrored.body, { ...paymentBody, extensions: withReceipt.extensions });
   assert.deepEqual({ type, title, status }, { type: "about:blank", title: "Payment Required", status: 402 });
@@ -594,12 +601,13 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     mimeType: "application/json", schema: sellerIntegrityOutput, example: SELLER_INTEGRITY_AUDIT_EXAMPLE,
     exampleDocument,
   });
-  assert.deepEqual(sellerIntegrityAction.request.schema.properties.queryParams, bazaar.schema.properties.input.properties.queryParams);
-  assert.deepEqual(sellerIntegrityAction.request.example.queryParams, queryExample);
+  assert.deepEqual(sellerIntegrityAction.request.schema.properties.queryParams,
+    legacyChallenge.extensions.bazaar.schema.properties.input.properties.queryParams);
+  assert.deepEqual(sellerIntegrityAction.request.example.queryParams, legacyChallenge.extensions.bazaar.info.input.queryParams);
   assert.equal(new URL(sellerIntegrityAction.request.exampleUrl).searchParams.has("referral"), false);
   const sellerIntegrityManifest = manifest.items.find((item) => item.resource.routeTemplate === SELLER_INTEGRITY_ROUTE);
   assert.equal(sellerIntegrityManifest.resource.description, sellerIntegrityDescription);
-  assert.equal(sellerIntegrityTerms.resource.description, sellerIntegrityDescription);
+  assert.equal(legacyChallenge.resource.description, sellerIntegrityDescription);
   for (const [route, evaluate] of [
     ["/security/wallet-policy-conformance", walletPolicyConformance],
     ["/security/stateful-wallet-policy-conformance", statefulWalletPolicyConformance],

@@ -3,7 +3,7 @@ import { PaymentPayloadV2Schema, PaymentRequiredV2Schema } from "@x402/core/sche
 import { x402HTTPResourceServer, x402ResourceServer } from "@x402/core/server";
 import { isDeepStrictEqual } from "node:util";
 import { getDiscoveryQuoteOutput } from "./discovery-contract.mjs";
-import { compactQuoteBazaar } from "./payment-quote-envelope.mjs";
+import { compactQuoteBazaar, hasRequiredQuoteDescription } from "./payment-quote-envelope.mjs";
 import { gatewayQuoteHelp, recordGatewayHttpRefusal } from "./caller-errors/gateway.mjs";
 
 const UNPAID_ERROR = "Payment required";
@@ -139,6 +139,11 @@ export function mirrorLegacyX402Body(response) {
 
 export class QuoteX402ResourceServer extends x402ResourceServer {
   validateExtensions(paymentRequired, paymentPayload) {
+    const requestUrl = paymentRequired.resource?.url;
+    const method = paymentRequired.extensions?.bazaar?.info?.input?.method;
+    if (paymentPayload.resource && hasRequiredQuoteDescription(requestUrl, method) && paymentPayload.resource.url !== requestUrl) {
+      return { valid: false, invalidReason: "payment_resource_mismatch" };
+    }
     const result = super.validateExtensions(paymentRequired, paymentPayload);
     if (result.valid || result.extensionKey !== "bazaar") return result;
 
@@ -152,7 +157,7 @@ export class QuoteX402ResourceServer extends x402ResourceServer {
         && isDeepStrictEqual(echoed?.output, partial)) {
       return super.validateExtensions(projected, paymentPayload);
     }
-    for (const compact of compactQuoteBazaar(paymentRequired.extensions?.bazaar)) {
+    for (const compact of compactQuoteBazaar(paymentRequired.extensions?.bazaar, requestUrl)) {
       if (!isDeepStrictEqual(echoed, compact.info)) continue;
       return super.validateExtensions({
         ...paymentRequired,

@@ -117,6 +117,7 @@ function assertQuote(response, route) {
   assert.equal(quote.resource.url, publicUrl + route);
   assert.equal(response.body.resource.url, quote.resource.url);
   assert.equal(quote.resource.serviceName, "EIN.LLC");
+  assert.equal(quote.resource.description, "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.");
   assert.equal(quote.resource.iconUrl, "https://ein.llc/apple-touch-icon.png");
   assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee"]);
   assert.equal(quote.accepts[0].amount, "1000");
@@ -127,7 +128,7 @@ function assertQuote(response, route) {
   assert.equal(quote.extensions.bazaar.info.input.method, "GET");
   assert.equal(validateDiscoveryExtension(quote.extensions.bazaar).valid, true);
   assert.equal(validateDiscoveryExtensionSpec(quote.extensions.bazaar).valid, true);
-  assert.equal(quote.extensions.bazaar.schema.properties.output.properties.example.properties.stateFeeCents.type, "number");
+  assert.equal(quote.extensions.bazaar.schema.properties.output.properties.example.properties.stateFeeCents.type, "integer");
   const challenge = Challenge.deserialize(response.headers["www-authenticate"]);
   assert.equal(challenge.intent, "charge");
   assert.equal(challenge.method, "evm");
@@ -204,7 +205,10 @@ test("missing, unsupported and ambiguous inputs stop before either rail and can 
   const corrected = newLlc.replace("Wyoming", "Tennessee&memberCount=20");
   assertQuote(await send(corrected), corrected);
   const rejectedMpp = await send(corrected, { headers: { authorization: "Payment invalid-fixture" } });
-  assert.equal(rejectedMpp.status, 402);
+  assert.equal(rejectedMpp.status, 402, JSON.stringify(rejectedMpp.body));
+  assert.equal(rejectedMpp.body.type, "https://paymentauth.org/problems/malformed-credential");
+  assert.ok(decodePaymentRequiredHeader(rejectedMpp.headers["payment-required"]).extensions.mppx);
+  assert.equal(rejectedMpp.headers["access-control-allow-origin"], "*");
   assert.equal(rejectedMpp.headers["payment-receipt"], undefined);
   assert.equal(calls.length, before);
   assert.equal(prepareEinPrecheck({ service: "llc-ein-399", formed: "no", hasEin: "no", state: "Tennessee", memberCount: "20" }).result.stateFeeCents, 100000);

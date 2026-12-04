@@ -24,16 +24,27 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
   "/deep-audit": "Audit a site's AI search readiness.",
   "/read": "Read a web page as Markdown.",
 });
-// Bazaar reads the x402 resource echoed by the buyer. Keep the concise
-// description on that resource while leaving the MPP challenge and catalog alone.
-const indexedQuoteDescriptions = Object.freeze({
-  [PAYMENT_OFFER_PREFLIGHT_PATH]: "x402 preflight for 402 PAYMENT-REQUIRED offers and MPP parity.",
-  "/commerce/seller-integrity-audit": "Audit x402 seller terms and schemas.",
-  "/chain/transaction-receipt": "Verify Base or Ethereum transaction receipts.",
-  "/commerce/contract-qualified-search": "Find paid APIs by required JSON outputs.",
-  "/distribution/agent-surface-budget-audit": "MCP/OpenAPI size",
-  "/read": "Read a public URL as Markdown.",
+// Buyer-facing descriptions specific to the x402 header. Catalog, JSON and
+// MPP descriptions remain owned by the route declarations.
+const headerDescriptions = Object.freeze({
+  [PAYMENT_OFFER_PREFLIGHT_PATH]: "x402 preflight and MPP 402 check for one HTTPS URL: inspect PAYMENT-REQUIRED, Bazaar metadata, CORS, price, network and payTo safety before paying.",
+  "/commerce/seller-integrity-audit": "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.",
+  "/chain/transaction-receipt": "Base or Ethereum transaction receipt from one hash: check success or revert, block time, gas fees and ERC-20 or USDC transfers without signing or sending funds.",
+  "/commerce/contract-qualified-search": "Contract-qualified API search for x402 and MPP buyers: find paid routes with required JSON output paths, price limits and machine-buyable response contracts.",
+  "/distribution/agent-surface-budget-audit": "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.",
+  "/read": "Webpage to Markdown for AI agents from one public URL: return bounded readable text with source status and truncation details without JavaScript execution.",
+  "/commerce/ein-intake-precheck": "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.",
 });
+
+function headerDescriptionFor(path, method) {
+  return (method === "GET" || method === "HEAD") && Object.hasOwn(headerDescriptions, path)
+    ? headerDescriptions[path] : undefined;
+}
+
+export function hasRequiredQuoteDescription(url, method) {
+  try { return Boolean(headerDescriptionFor(new URL(url).pathname.toLowerCase().replace(/\/+$/, ""), method)); }
+  catch { return false; }
+}
 // Keep room for Node's automatic headers and the gateway ingress fields.
 // The public discovery probe observed 142 bytes added by the edge alone.
 const HTTP1_AUTOMATIC_AND_EDGE_HEADER_ALLOWANCE = 256;
@@ -144,7 +155,15 @@ function* legacyCompactQuoteBazaar(bazaar) {
 
 // The retry validator matches the exact server-owned info from either
 // header projection. The legacy JSON body retains the full declaration.
-export function* compactQuoteBazaar(bazaar) {
+export function* compactQuoteBazaar(bazaar, resourceUrl) {
+  const method = bazaar?.info?.input?.method;
+  if (hasRequiredQuoteDescription(resourceUrl, method)) {
+    const path = new URL(resourceUrl).pathname.toLowerCase().replace(/\/+$/, "");
+    for (const { declaration } of requiredBazaarCandidates(bazaar, getDiscoveryHeaderProfile(path, "GET"))) {
+      yield declaration;
+    }
+    return;
+  }
   const profile = getDiscoveryHeaderProfileForInput(bazaar?.info?.input);
   if (profile?.indexed) yield* indexedQuoteBazaar(bazaar, profile);
   const typed = profile && typedQuoteBazaar(bazaar, profile.schema);
@@ -187,6 +206,80 @@ function validBazaar(bazaar) {
   return validateDiscoveryExtensionSpec(bazaar).valid && validateDiscoveryExtension(bazaar).valid;
 }
 
+function hasTypedFields(schema, fields) {
+  return schema?.type === fields.type
+    && (!fields.items || hasTypedFields(schema.items, fields.items))
+    && Object.entries(fields.properties ?? {}).every(([name, field]) =>
+      hasTypedFields(schema.properties?.[name], field));
+}
+
+function* essentialBazaar(bazaar) {
+  // These small structural schemas use keywords shared by the SDK's default
+  // dialect. Keep every field constraint and the typed output declaration.
+  const { $schema: _dialect, ...schema } = bazaar.schema;
+  yield { ...bazaar, schema };
+  // The SDK's spec validator already requires an info object containing the
+  // protocol input. Omit the optional JSON output marker and keep its type schema.
+  if (bazaar.info.output?.type === "json" && !Object.hasOwn(bazaar.info.output, "example") && optional(schema, "output")) {
+    const { type: _object, ...structuralSchema } = schema;
+    const { output: _outputMarker, ...info } = bazaar.info;
+    yield { ...bazaar, info, schema: structuralSchema };
+  }
+}
+
+function* requiredBazaarCandidates(bazaar, profile) {
+  if (!bazaar || !profile?.indexed) return;
+  const requiredOutput = profile.indexed.compactSchema ?? profile.schema;
+  const output = bazaar.schema?.properties?.output?.properties?.example;
+  const fullFitsContract = hasTypedFields(output, requiredOutput) && validBazaar(bazaar);
+  let smallest = fullFitsContract ? bazaar : undefined;
+  let smallestBytes = smallest ? Buffer.byteLength(JSON.stringify(smallest)) : Infinity;
+  if (fullFitsContract) yield { declaration: bazaar };
+  for (const declaration of indexedQuoteBazaar(bazaar, profile)) {
+    yield { declaration };
+    const bytes = Buffer.byteLength(JSON.stringify(declaration));
+    if (bytes < smallestBytes) {
+      smallest = declaration;
+      smallestBytes = bytes;
+    }
+  }
+  if (!smallest) return;
+  for (const declaration of essentialBazaar(smallest)) {
+    if (validBazaar(declaration)) yield { declaration, essential: true };
+  }
+}
+
+function fitRequiredQuote(response, setHeader, quote, description, profile) {
+  const { bazaar, ...financial } = quote.extensions ?? {};
+  const resource = { ...quote.resource, description };
+  // Optional display metadata remains available in the full response and catalog.
+  const { iconUrl: _icon, ...withoutIcon } = resource;
+  const limitedTags = { ...withoutIcon, tags: resource.tags?.slice(0, 1) };
+  const displays = [resource];
+  if (resource.iconUrl !== undefined) displays.push(withoutIcon);
+  if (resource.tags?.length > 1) displays.push(limitedTags);
+  const { mimeType: _mimeType, ...essentialResource } = limitedTags;
+  const { error, ...essentialQuote } = quote;
+  if (error && error !== "Payment required") essentialQuote.error = error;
+  for (const { declaration, essential } of requiredBazaarCandidates(bazaar, profile)) {
+    for (const display of essential ? [essentialResource] : displays) {
+      setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
+        ...(essential ? essentialQuote : quote),
+        resource: display, extensions: { ...financial, bazaar: declaration },
+      }));
+      if (fitsHttp1Quote(response)) return true;
+    }
+    // Omit only optional list whitespace. Every exposed name stays in order.
+    const expose = response.getHeader("Access-Control-Expose-Headers");
+    if (essential && typeof expose === "string") {
+      setHeader.call(response, "Access-Control-Expose-Headers", expose.replace(/,[ \t]+/g, ","));
+      if (fitsHttp1Quote(response)) return true;
+      setHeader.call(response, "Access-Control-Expose-Headers", expose);
+    }
+  }
+  return false;
+}
+
 function preserveDiscoveryInBody(chunk, encoding, quote) {
   if (typeof chunk !== "string" && !Buffer.isBuffer(chunk)) return;
   try {
@@ -222,6 +315,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     }
     const undoPreparedHeaders = this[preparePaymentQuoteHeaders]?.(chunk, encoding);
     const path = req.path.toLowerCase().replace(/\/+$/, "");
+    const headerDescription = headerDescriptionFor(path, req.method);
     // Keep the existing x402-only wire projection. The typed profile is for
     // Gateway quotes where an MPP challenge shares the same HTTP budget.
     const mppChallenge = this.getHeader("WWW-Authenticate");
@@ -229,10 +323,12 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       ? getDiscoveryHeaderProfile(path, req.method)
       : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
-    if (!profile && fitsOriginal) return send.apply(this, arguments);
+    if (!headerDescription && !profile && fitsOriginal) return send.apply(this, arguments);
 
     const done = [callback, encoding, chunk].find(value => typeof value === "function");
     const encoded = this.getHeader(PAYMENT_REQUIRED);
+    // A refused MPP credential can carry its ordinary MPP-only challenge.
+    if (encoded === undefined && fitsOriginal) return send.apply(this, arguments);
     let quote;
     try {
       if (typeof encoded === "string") {
@@ -243,10 +339,24 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       // An unreadable oversized quote follows the same unavailable response.
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
-    if (fitsOriginal && (!bazaar || (!profile?.indexed && bazaar.schema?.properties?.output?.properties?.example?.properties))) {
+    // MPP can furnish its own x402-shaped credential challenge. Its mppx
+    // extension identifies that response, distinct from a Gateway Bazaar quote.
+    if (fitsOriginal && !bazaar && Object.hasOwn(paymentExtensions, "mppx")) return send.apply(this, arguments);
+    if (!headerDescription && fitsOriginal && (!bazaar || (!profile?.indexed && bazaar.schema?.properties?.output?.properties?.example?.properties))) {
       return send.apply(this, arguments);
     }
-    if (bazaar) {
+    if (headerDescription && quote) {
+      const banner = this.getHeader("X-Powered-By");
+      const etag = this.getHeader("ETag");
+      this.removeHeader("X-Powered-By");
+      this.removeHeader("ETag");
+      if (fitRequiredQuote(this, setHeader, quote, headerDescription, getDiscoveryHeaderProfile(path, "GET"))) {
+        const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
+        return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
+      }
+      if (banner !== undefined) this.setHeader("X-Powered-By", banner);
+      if (etag !== undefined) this.setHeader("ETag", etag);
+    } else if (bazaar) {
       const description = PAYMENT_QUOTE_DESCRIPTIONS[path];
       const projected = {
         ...quote,
@@ -255,25 +365,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       };
       // These display fields also appear in the full body and catalog.
       const { description: _description, iconUrl: _icon, ...essentialResource } = projected.resource;
-      const indexedDescription = profile?.indexed && indexedQuoteDescriptions[path];
       let fits = false;
-      if (indexedDescription) {
-        const resource = { ...essentialResource, description: indexedDescription };
-        const etag = this.getHeader("ETag");
-        const banner = this.getHeader("X-Powered-By");
-        this.removeHeader("ETag");
-        this.removeHeader("X-Powered-By");
-        for (const indexed of indexedQuoteBazaar(bazaar, profile)) {
-          const candidate = { ...projected, resource, extensions: { ...paymentExtensions, bazaar: indexed } };
-          setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
-          fits = fitsHttp1Quote(this);
-          if (fits) break;
-        }
-        if (!fits) {
-          if (etag !== undefined) setHeader.call(this, "ETag", etag);
-          if (banner !== undefined) setHeader.call(this, "X-Powered-By", banner);
-        }
-      }
       const typed = !fits && profile && typedQuoteBazaar(bazaar, profile.schema);
       if (typed && validBazaar(typed)) {
         const candidate = { ...projected, resource: essentialResource, extensions: { ...paymentExtensions, bazaar: typed } };
