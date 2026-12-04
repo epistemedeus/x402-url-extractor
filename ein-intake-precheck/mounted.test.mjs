@@ -119,7 +119,7 @@ function assertQuote(response, route) {
   assert.equal(quote.resource.serviceName, "EIN.LLC");
   assert.equal(quote.resource.description, "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.");
   assert.equal(quote.resource.iconUrl, "https://ein.llc/apple-touch-icon.png");
-  assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee"]);
+  assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee", "intake-precheck", "x402"]);
   assert.equal(quote.accepts[0].amount, "1000");
   assert.equal(quote.accepts[0].network, network);
   assert.equal(quote.accepts[0].scheme, "exact");

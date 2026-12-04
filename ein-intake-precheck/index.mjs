@@ -8,7 +8,7 @@ const amount = "1000";
 const description = "EIN.LLC company formation and EIN filing precheck.";
 const mimeType = "application/json";
 const serviceName = "EIN.LLC";
-const tags = ["company-formation", "ein-filing", "state-filing-fee"];
+const tags = ["company-formation", "ein-filing", "state-filing-fee", "intake-precheck", "x402"];
 const iconUrl = "https://ein.llc/apple-touch-icon.png";
 const skillUrl = "https://ein.llc/skill.md";
 const serviceSchema = { type: "string", enum: ["ein-only", "llc-ein-399"] };
@@ -119,6 +119,7 @@ export function validateEinPrecheck(req, res, next, publicUrl) {
       (req.get("content-length") && req.get("content-length") !== "0")) {
     return res.status(400).json(invalid("invalid_precheck_query"));
   }
+  if (res.locals.canonicalBareDiscovery) return next();
   const query = new URLSearchParams(req.originalUrl.slice(EIN_PRECHECK_PATH.length + 1));
   const values = Object.fromEntries(query);
   if ([...query].length !== Object.keys(values).length) return res.status(400).json(invalid("invalid_precheck_query"));

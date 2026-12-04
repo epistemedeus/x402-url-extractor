@@ -8,8 +8,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
+import { receiveHeaderBlock, receiveHttp1Response, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const ADDRESS = `0x${"1".repeat(40)}`;
@@ -17,7 +18,19 @@ const HASH = `0x${"2".repeat(64)}`;
 const SOLANA_SIGNATURE = "GKYyX4foVCLRN4b8b7qBTXXf9iEAtrdqzez4U1rwgEhUt99cmyXwPQ4JhsEu4PFbWFNj3ZKZbxTVNwHJKK17ahc";
 const AUDIT = "/commerce/seller-integrity-audit";
 const SCOPED_HEADER_BUDGET_BYTES = 6500;
-const REQUIRED_BEFORE_OFFER = new Set(["/extract", "/read", "/enrich", AUDIT]);
+const REQUIRED_BEFORE_OFFER = new Set(["/extract", "/enrich"]);
+const BARE_DISCOVERY = [
+  [AUDIT, "10000", ["origin", "route"], "decision"],
+  ["/read", "5000", ["url"], "markdown"],
+  ["/commerce/ein-intake-precheck", "1000", ["service", "formed", "hasEin"], "stateFeeCents"],
+];
+const GATEWAY_HOST = "agents.samedaydesk.com";
+const QA_HEADERS = {
+  "X-Pilot-QA": "1",
+  "Origin": "https://example.com",
+  "Host": GATEWAY_HOST,
+  "X-Forwarded-Proto": "https",
+};
 
 const ROUTES = [
   { path: "/extract", invalid: "?url=not-a-url", valid: "?url=https%3A%2F%2Fexample.com" },
@@ -109,9 +122,11 @@ async function startFakeFacilitator() {
   };
 }
 
-async function startMerchant({ dataDir, facilitatorUrl }) {
+async function startMerchant({ dataDir, facilitatorUrl, fixtureEnvelope = false }) {
   const port = await unusedPort();
-  const child = spawn(process.execPath, ["--import", "./test/independent-recovery-preload.mjs", "server.js"], {
+  const preload = ["--import", "./test/independent-recovery-preload.mjs"];
+  if (fixtureEnvelope) preload.push("--import", "./test/fixtures/wave8-unsigned-offer-preload.mjs");
+  const child = spawn(process.execPath, [...preload, "server.js"], {
     cwd,
     env: {
       PATH: process.env.PATH,
@@ -125,6 +140,7 @@ async function startMerchant({ dataDir, facilitatorUrl }) {
       MPP_SECRET_KEY: "test-secret-key-test-secret-key-32",
       PUBLIC_URL: "https://agents.samedaydesk.com",
       EXTRACT_BATCH_ENABLED: "1",
+      ...(fixtureEnvelope ? { X402_BUILDER_CODE: "b".repeat(11) } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -161,7 +177,9 @@ async function stopChild(child) {
 }
 
 async function expectStatus(base, route, status, init) {
-  const response = await fetch(`${base}${route}`, init);
+  const response = init?.headers?.Host
+    ? await receiveHttp1Response(`${base}${route}`, init)
+    : await fetch(`${base}${route}`, init);
   const body = await response.text();
   assert.equal(response.status, status, `${route} returned ${response.status}: ${body}`);
   return { body, response };
@@ -197,11 +215,10 @@ test("required inputs precede offers and malformed requests never reach a rail",
       assert.equal(JSON.parse(bare.body).charged, false);
       assert.equal(bare.response.headers.get("payment-required"), null);
       assert.equal(bare.response.headers.get("www-authenticate"), null);
-      if (route.path === AUDIT) assert.match(JSON.parse(bare.body).error, /origin and route/);
       const head = await expectStatus(merchant.base, route.path, 400, { method: "HEAD" });
       assert.equal(head.response.headers.get("payment-required"), null);
     } else {
-      const bare = await expectStatus(merchant.base, route.path, 402);
+      const bare = await expectStatus(merchant.base, route.path, 402, { headers: QA_HEADERS });
       assert.ok(bare.response.headers.get("payment-required"), `${route.path} omitted x402 terms`);
       assert.match(bare.response.headers.get("www-authenticate") || "", /^Payment /, `${route.path} omitted MPP terms`);
     }
@@ -228,7 +245,7 @@ test("required inputs precede offers and malformed requests never reach a rail",
   }
 
   const audit = ROUTES.find(({ path }) => path === AUDIT);
-  const quoteRoutes = ROUTES.filter(({ path }) => REQUIRED_BEFORE_OFFER.has(path)).map(({ path, valid }) => path + valid);
+  const quoteRoutes = ROUTES.filter(({ path }) => REQUIRED_BEFORE_OFFER.has(path) || BARE_DISCOVERY.some(([route]) => route === path)).map(({ path, valid }) => path + valid);
   const raw = await Promise.all(quoteRoutes.map(async route => {
     const { value, ...wire } = summarizeQuoteHeaders(await receiveHeaderBlock(merchant.base, route));
     assert.equal(decodePaymentRequiredHeader(value).x402Version, 2);
@@ -295,4 +312,96 @@ test("required inputs precede offers and malformed requests never reach a rail",
   assert.ok(JSON.parse(discovery.body).items.some(({ resource }) => new URL(resource.url).pathname === AUDIT));
 
   assert.deepEqual(facilitator.calls, [], `rejected requests reached facilitator: ${JSON.stringify(facilitator.calls)}`);
+});
+
+test("canonical bare discovery preserves complete request schemas before execution validation", { timeout: 45_000 }, async (t) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "samedaydesk-bare-discovery-"));
+  const facilitator = await startFakeFacilitator();
+  let merchant;
+  t.after(async () => {
+    if (merchant) await stopChild(merchant.child);
+    await facilitator.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url, fixtureEnvelope: true });
+  const get = (route, status, options = {}) => expectStatus(merchant.base, route, status, {
+    ...options,
+    headers: { ...QA_HEADERS, ...options.headers },
+  });
+  const manifest = JSON.parse((await get("/.well-known/x402", 200)).body);
+  const commonHeaders = { "X-Pilot-QA": "1", Origin: QA_HEADERS.Origin };
+  for (const [route, amount, required, output] of BARE_DISCOVERY) {
+    const { body, response } = await get(route, 402);
+    const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(
+      merchant.base, route, GATEWAY_HOST, commonHeaders,
+    ));
+    const quote = decodePaymentRequiredHeader(value);
+    const legacy = JSON.parse(body);
+    const resource = `https://${GATEWAY_HOST}${route}`;
+    assert.equal(quote.resource.url, resource);
+    assert.equal(legacy.resource.url, resource);
+    assert.equal(quote.resource.mimeType, "application/json");
+    assert.equal(quote.resource.tags.length, 5);
+    assert.equal(new Set(quote.resource.tags).size, 5);
+    assert.match(quote.resource.description, /^.{147,160}$/);
+    assert.equal(quote.accepts[0].amount, amount);
+    assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, resource);
+    assert.equal(quote.extensions["builder-code"].info.a, "b".repeat(11));
+    assert.match(response.headers.get("www-authenticate") || "", /^Payment /);
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+    assert.ok(response.headers.get("access-control-expose-headers")?.toLowerCase().includes("payment-required"));
+    assert.ok(headerBlockBytes + 192 <= SCOPED_HEADER_BUDGET_BYTES, `${route} has ${headerBlockBytes}B plus ingress`);
+    t.diagnostic(`${route} bare quote ${headerBlockBytes}B plus 192B ingress allowance`);
+
+    const bazaar = quote.extensions.bazaar;
+    assert.equal(validateDiscoveryExtensionSpec(bazaar).valid, true);
+    assert.equal(validateDiscoveryExtension(bazaar).valid, true);
+    assert.equal(bazaar.schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+    assert.ok(bazaar.schema.properties.input.required.includes("queryParams"));
+    const query = bazaar.schema.properties.input.properties.queryParams;
+    const fullQuery = legacy.extensions.bazaar.schema.properties.input.properties.queryParams;
+    const withoutDescriptions = contract => Object.fromEntries(Object.entries(contract).map(([field, { description, ...schema }]) => [field, schema]));
+    assert.deepEqual(query.required, required);
+    assert.deepEqual(withoutDescriptions(query.properties), withoutDescriptions(fullQuery.properties));
+    assert.equal(query.additionalProperties, fullQuery.additionalProperties);
+    assert.ok(bazaar.schema.properties.output.properties.example.properties[output]?.type);
+
+    const entries = manifest.items.filter(({ resource }) => resource.routeTemplate === route);
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].resource.tags, quote.resource.tags);
+    const example = new URL(entries[0].request.exampleUrl);
+    assert.equal(example.origin, `https://${GATEWAY_HOST}`);
+    assert.equal(example.pathname, route);
+    for (const field of required) assert.equal(bazaar.info.input.queryParams[field], example.searchParams.get(field));
+
+    for (const [suffix, options] of [
+      ["?unused=1", {}],
+      ["", { headers: { "payment-signature": "malformed-fixture" } }],
+      ["", { headers: { "authorization": "Payment malformed-fixture" } }],
+      ["", { headers: { "authorization": "Basic malformed-fixture" } }],
+      ["", { headers: { "Host": "other.example" } }],
+    ]) {
+      const refused = await get(route + suffix, 400, options);
+      assert.equal(JSON.parse(refused.body).charged, false);
+      assert.equal(refused.response.headers.get("payment-required"), null);
+      assert.equal(refused.response.headers.get("www-authenticate"), null);
+    }
+    const head = await get(route, route.includes("ein-intake-precheck") ? 405 : 400, { method: "HEAD" });
+    assert.equal(head.response.headers.get("payment-required"), null);
+    const complete = await get(example.pathname + example.search, 402);
+    const exactQuote = decodePaymentRequiredHeader(complete.response.headers.get("payment-required"));
+    assert.equal(exactQuote.resource.url, example.href);
+    assert.equal(exactQuote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, example.href);
+    assert.equal(exactQuote.accepts[0].amount, amount);
+  }
+  for (const route of ["/commerce/payment-offer-preflight", "/chain/transaction-receipt",
+    "/commerce/contract-qualified-search", "/distribution/agent-surface-budget-audit"]) {
+    const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(merchant.base, route, GATEWAY_HOST, commonHeaders));
+    const quote = decodePaymentRequiredHeader(value);
+    assert.equal(quote.resource.url, `https://${GATEWAY_HOST}${route}`);
+    assert.ok(quote.extensions.bazaar);
+    assert.ok(headerBlockBytes + 192 <= SCOPED_HEADER_BUDGET_BYTES, `${route} has ${headerBlockBytes}B plus ingress`);
+    t.diagnostic(`${route} unchanged bare quote ${headerBlockBytes}B plus 192B ingress allowance`);
+  }
+  assert.deepEqual(facilitator.calls, []);
 });
