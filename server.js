@@ -543,8 +543,8 @@ registerIndexingPayloadContinuity(resourceServer, {
     const path = typeof adapter?.getPath === "function" ? adapter.getPath() : null;
     if (typeof path !== "string" || !path.startsWith("/")) return null;
     if (einPrecheck && path === EIN_PRECHECK_PATH) {
-      const { url, description, mimeType } = einPrecheck.resource;
-      return { url, description, mimeType, ...einPrecheck.metadata };
+      const { description, mimeType } = einPrecheck.resource;
+      return { url: adapter.getUrl(), description, mimeType, ...einPrecheck.metadata };
     }
     let url;
     try {
@@ -602,7 +602,7 @@ app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
 if (NETWORK === EIN_PRECHECK_NETWORK) {
   app.use((req, res, next) => isEinPrecheckRequest(req, x402HttpServer, PUBLIC_URL)
-    ? validateEinPrecheck(req, res, next) : next());
+    ? validateEinPrecheck(req, res, next, PUBLIC_URL) : next());
 }
 const jsonParser = express.json({
   limit: ORDINARY_HTTP_JSON_MAX_BYTES,

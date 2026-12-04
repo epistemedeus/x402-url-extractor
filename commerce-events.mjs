@@ -213,6 +213,7 @@ const EXACT_ROUTES = new Map([
   // Exact paid catalog route. Collapsing it into /distribution/* drops the paid server event.
   ["/distribution/agent-surface-budget-audit", { route: "/distribution/agent-surface-budget-audit", kind: "paid" }],
   ["/commerce/payment-offer-preflight", { route: "/commerce/payment-offer-preflight", kind: "paid" }],
+  ["/commerce/ein-intake-precheck", { route: "/commerce/ein-intake-precheck", kind: "paid" }],
   ["/commerce/seller-integrity-audit", { route: "/commerce/seller-integrity-audit", kind: "paid" }],
   // Free diagnosis is an exact unmatched route so the received producer records
   // it apart from the paid audit. It is not a price, a SKU, or a paid kind.

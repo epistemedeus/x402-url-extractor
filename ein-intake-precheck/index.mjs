@@ -5,7 +5,7 @@ export const EIN_PRECHECK_PATH = "/commerce/ein-intake-precheck";
 export const EIN_PRECHECK_NETWORK = "eip155:8453";
 
 const amount = "1000";
-const description = "EIN.LLC company formation and EIN filing precheck with state fees and intake steps.";
+const description = "EIN.LLC company formation and EIN filing precheck.";
 const mimeType = "application/json";
 const serviceName = "EIN.LLC";
 const tags = ["company-formation", "ein-filing", "state-filing-fee"];
@@ -108,12 +108,14 @@ export function prepareEinPrecheck(query) {
   return { ok: true, result: resultFor({ service, formed, hasEin, ...(state && { state }), ...(memberCount && { memberCount }) }) };
 }
 
-export function validateEinPrecheck(req, res, next) {
+export function validateEinPrecheck(req, res, next, publicUrl) {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET") {
     return res.set("Allow", "GET, OPTIONS").status(405).json(invalid("method_not_allowed"));
   }
-  if (req.path !== EIN_PRECHECK_PATH || req.originalUrl.length > 256 || req.get("transfer-encoding") ||
+  const requestOrigin = `${req.protocol}://${req.get("host")}`;
+  if (requestOrigin !== new URL(publicUrl).origin || req.path !== EIN_PRECHECK_PATH ||
+      req.originalUrl.length > 256 || req.get("transfer-encoding") ||
       (req.get("content-length") && req.get("content-length") !== "0")) {
     return res.status(400).json(invalid("invalid_precheck_query"));
   }
@@ -164,7 +166,7 @@ export function einPrecheckRegistration({ publicUrl, network, payTo, extensions 
   const paywall = {
     ...metadata,
     accepts: [{ scheme: "exact", price: "$0.001", network, payTo }],
-    resource: resource.url,
+    // The HTTP adapter supplies the admitted request URL, including its query.
     description,
     mimeType,
     extensions: { ...extensions, ...discovery },

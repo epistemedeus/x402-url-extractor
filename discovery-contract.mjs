@@ -22,6 +22,7 @@ const headerOutputFields = new Map([
   ["GET /enrich", ["domain", "company.name"]],
   ["GET /deep-audit", ["summary.aiReadinessScore", "summary.grade"]],
   ["GET /read", ["url", "markdown"]],
+  ["GET /commerce/ein-intake-precheck", ["stateFeeCents"]],
 ]);
 const nullableHeaderOutputFields = new Set(["company.name", "summary.aiReadinessScore", "summary.grade"]);
 
@@ -35,18 +36,22 @@ const indexedHeaderExamples = new Map([
   ["GET /commerce/seller-integrity-audit", {
     queryParams: { origin: "https://ein.llc", route: "/mcp" },
     outputFields: ["decision"],
+    requiredQueryFallback: true,
   }],
-  ["GET /chain/transaction-receipt", { outputFields: ["decision"] }],
+  ["GET /chain/transaction-receipt", { outputFields: ["decision"], requiredQueryFallback: true }],
   ["GET /commerce/contract-qualified-search", {
     queryParams: { query: "page reader", requiredPaths: "markdown" },
     outputFields: ["decision"],
     compactFields: ["decision"],
+    requiredQueryFallback: true,
   }],
   ["GET /distribution/agent-surface-budget-audit", {
     queryParams: { origin: "https://ein.llc" },
     outputFields: ["decision"],
+    requiredQueryFallback: true,
   }],
   ["GET /read", { outputFields: ["url"] }],
+  ["GET /commerce/ein-intake-precheck", { outputFields: ["stateFeeCents"], preserveQueryExample: true }],
 ]);
 
 function pickExampleFields(example, fields) {
@@ -144,8 +149,9 @@ export function declareDiscoveryContract(config = {}) {
         input: structuredClone(extension.info.input),
         schema: projectHeaderOutputSchema(output.example, outputSchema, headerFields),
         ...(indexed && { indexed: {
-          queryParams: indexed.queryParams,
+          queryParams: indexed.preserveQueryExample ? extension.info.input.queryParams : indexed.queryParams,
           example: pickExampleFields(output.example, indexed.outputFields),
+          requiredQueryFallback: indexed.requiredQueryFallback,
           compactSchema: indexed.compactFields
             ? projectHeaderOutputSchema(output.example, outputSchema, indexed.compactFields)
             : undefined,
