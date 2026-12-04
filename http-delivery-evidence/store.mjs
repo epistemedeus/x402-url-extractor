@@ -17,7 +17,7 @@ import {
   HISTORICAL_VALIDATOR_VERDICT,
   PAID_EVIDENCE_FILENAME,
   PAID_EVIDENCE_ID_PATTERN,
-  isHistoricalV1PaidSuccess,
+  decodePaidSuccessEvidence,
   parseNdjson,
 } from "./historical.mjs";
 import { MAX_RESPONSE_BYTES, contractNameForResource } from "./contract.mjs";
@@ -158,6 +158,7 @@ export function openStore(dir) {
       return rows;
     },
     async readHistorical({ currentValidatorVerdict } = {}) {
+      void currentValidatorVerdict;
       const text = await readFile(historicalPath, "utf8").catch((error) => (
         error?.code === "ENOENT" ? "" : Promise.reject(error)
       ));
@@ -166,8 +167,9 @@ export function openStore(dir) {
         if (row?._unparseable) {
           return { kind: "unparseable", retained: true, row: null };
         }
-        if (isHistoricalV1PaidSuccess(row, { currentValidatorVerdict })) {
-          return { kind: "historical_v1_not_checked", retained: true, row };
+        const decoded = decodePaidSuccessEvidence(row);
+        if (decoded) {
+          return { kind: decoded.v === 1 ? "historical_v1_not_checked" : "paid_success_v2_not_checked", retained: true, row: decoded };
         }
         return { kind: "non_historical", retained: true, row };
       });
@@ -192,7 +194,7 @@ export function openStore(dir) {
       const validations = await this.readValidations();
       const byId = new Map();
       for (const item of historical) {
-        if (item.kind !== "historical_v1_not_checked") continue;
+        if (item.kind !== "historical_v1_not_checked" && item.kind !== "paid_success_v2_not_checked") continue;
         const id = item.row.id;
         if (byId.has(id)) continue;
         byId.set(id, { historical: item.row, validations: [] });

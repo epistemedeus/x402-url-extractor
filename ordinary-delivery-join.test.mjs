@@ -2,6 +2,7 @@
 import "./ordinary-delivery-coverage.cases.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { isCanonicalMcpTypedCommerceEvent } from "./commerce-events.mjs";
-import { SCHEMA_VERSION } from "./commerce-settlement-reconciler.mjs";
+import { BASE_USDC, SCHEMA_VERSION } from "./commerce-settlement-reconciler.mjs";
 import {
   authorizeOutcomeBinding,
   buildHttpFinishForwardRecords,
@@ -49,6 +50,87 @@ const id = (n) => `10061006-1006-4006-8006-${String(n).padStart(12, "0")}`;
 const ref = (digit) => `0x${String(digit).repeat(64)}`;
 const at = (minute) => `2026-10-06T01:${String(minute).padStart(2, "0")}:00.000Z`;
 const fingerprint = (n) => `${n}${n}`.repeat(32).slice(0, 64);
+
+test("ordinary reader derives bounded gross cohorts only from exact finalized receipt joins", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ordinary-finalized-cohorts-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const receipts = [], paid = [], settlements = [], validations = [], events = [];
+  const payer = "1395fd84cb2be36a93cd361b";
+  const epoch = "b4f3d13a9a6a643b8b6beda2";
+  function add(n, paymentClass, classFromProof = paymentClass) {
+    const validation = observeHttp({ paidEvidenceId: id(n), resource: "/extract", body: validExtractBody(),
+      settlementReference: ref(n), requestDigest: fingerprint(n), capturedAt: at(n) });
+    const row = paidFrom(validation, { timestamp: at(n), fingerprint: fingerprint(n), payerClass: paymentClass });
+    const settlement = { ...ledgerFrom(row, { timestamp: at(n), amountAtomic: "5000", paymentClass }),
+      network: "eip155:8453", asset: BASE_USDC };
+    receipts.push({
+      schema: "pilot.merchant-read-receipt.v1", source: SHA, mode: "original", state: "received",
+      start: WINDOW_START, end: WINDOW_END, readOnly: true, observationEffect: "none", signer: false, payment: false,
+      referenceDigest: createHash("sha256").update(settlement.settlementReference).digest("hex"),
+      data: {
+        schema: "pilot.merchant-read.v1", source: SHA, mode: "original", status: "received", reason: "original_received",
+        window: { start: WINDOW_START, end: WINDOW_END, exhaustive: false },
+        join: { state: "exact", count: 1 },
+        report: { violations: 0 },
+        chain: { state: "verified", finality: "finalized" },
+        replay: { state: "received", records: 1, paymentClass: classFromProof, continuity: "matched_request_pseudonym" },
+      },
+    });
+    paid.push(n === 4 ? row : { ...row, v: 2, clientFamily: "curl", userAgentPrefix: "curl", userAgentState: "declared" });
+    settlements.push(settlement);
+    validations.push(validation);
+    events.push({
+      v: 3, id: row.id, ts: at(n), actor: "a".repeat(24), actorEpoch: epoch,
+      originClass: paymentClass === "internal" ? "internal" : "external", agentDiscoverySource: null,
+      method: "GET", route: "/extract", matched: true, kind: "paid", queryKeys: ["url"],
+      requestConstruction: "not_measured", requestConstructionRequiredKeyCount: 0, paymentPresent: true,
+      paymentCredentialParsed: true, paymentProtocol: "x402", paymentFailureCode: null, paymentFailureEvidence: null,
+      protocolsOffered: [], replayed: false, paymentActor: payer, paymentIdentifier: null,
+      settlementReference: settlement.settlementReference, settlementAmountAtomic: "5000",
+      settlementNetwork: settlement.network, settlementCurrency: settlement.asset, status: 200, result: "paid_success", durationMs: 1,
+    });
+  }
+  add(1, "unclassified");
+  add(2, "unclassified");
+  add(3, "internal");
+  add(4, "validation");
+  add(5, "unclassified", "independent"); // A different class is withheld.
+  add(6, "unclassified");
+  receipts[5].data.chain = { state: "unknown", finality: "unknown" };
+  add(7, "unclassified");
+  add(8, "unclassified");
+  add(9, "unclassified");
+  settlements[6].state = "refunded";
+  settlements[7].state = "failed";
+  settlements[8].state = "pending";
+  settlements.push(structuredClone(settlements[0]));
+  receipts.push(structuredClone(receipts[0]));
+  const raw = [
+    [FILE_CLASSES.settlementLedger, ndjson(settlements)], [FILE_CLASSES.paidSuccessEvidence, ndjson(paid)],
+    [FILE_CLASSES.commerceEvents, ndjson(events)], [FILE_CLASSES.httpValidation, ndjson(validations)],
+  ];
+  for (const [file, body] of raw) await writeFile(path.join(dir, file), body, { mode: 0o600 });
+  const options = { dataDir: dir, sourceSha: SHA, windowStart: WINDOW_START, windowEnd: WINDOW_END };
+  const without = await receiveOrdinaryDeliveryJoin(options);
+  assert.equal(without.attributionCohorts.finality, "not_received");
+  assert.deepEqual(without.attributionCohorts.cohorts, []);
+  const withProofs = await receiveOrdinaryDeliveryJoin({ ...options, finalizedReceipts: receipts });
+  const c = withProofs.attributionCohorts;
+  assert.equal(c.refundCoverage, "no_canonical_refund_join");
+  assert.equal(c.netAtomic, null);
+  assert.equal(c.lifetimeValue, null);
+  assert.equal(c.withheld, 2);
+  assert.deepEqual(c.cohorts.map(({ paymentClass, clientFamily, grossAtomic, settlements, boundedWalletPseudonyms, repeatWalletPseudonyms }) =>
+    [paymentClass, clientFamily, grossAtomic, settlements, boundedWalletPseudonyms, repeatWalletPseudonyms]), [
+    ["internal", "curl", "5000", 1, 1, 0],
+    ["unclassified", "curl", "10000", 2, 1, 1],
+    ["validation", null, "5000", 1, 1, 0],
+  ]);
+  assert.ok(c.cohorts.every(row => row.unit === "asset_atomic" && row.network === "eip155:8453" && row.asset === BASE_USDC.toLowerCase()));
+  assert.doesNotMatch(JSON.stringify(c), new RegExp([payer, epoch, ref(1), id(1), "independent"].join("|")));
+  assert.deepEqual(without.rows, withProofs.rows);
+  for (const [file, body] of raw) assert.equal(await readFile(path.join(dir, file), "utf8"), body);
+});
 
 function ndjson(rows) {
   return `${rows.map((row) => (typeof row === "string" ? row : JSON.stringify(row))).join("\n")}\n`;

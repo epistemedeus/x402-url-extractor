@@ -69,10 +69,10 @@ declareDiscoveryContract({
     properties: { origin: { type: "string" } },
     required: ["origin"],
   },
-  output: { example: { ok: true } },
+  output: { example: { ok: true, decision: "optimize" } },
   outputSchema: {
     type: "object",
-    properties: { ok: { type: "boolean" } },
+    properties: { ok: { type: "boolean" }, decision: { type: "string" } },
     required: ["ok"],
   },
 });
@@ -85,10 +85,12 @@ declareDiscoveryContract({
     properties: { api_token: { type: "string" } },
     required: ["api_token"],
   },
-  output: { example: { ok: true } },
+  output: { example: { ok: true, summary: { aiReadinessScore: 75, grade: "B" } } },
   outputSchema: {
     type: "object",
-    properties: { ok: { type: "boolean" } },
+    properties: { ok: { type: "boolean" }, summary: { type: "object",
+      properties: { aiReadinessScore: { type: "integer" }, grade: { type: "string" } },
+    } },
     required: ["ok"],
   },
 });
@@ -954,6 +956,7 @@ function emitEvidenceTestResponse(telemetry, {
   responseHeaders = {},
   responseChunks = [Buffer.alloc(0)],
   locals = null,
+  afterSnapshot = () => {},
 } = {}) {
   const runtimeLocals = locals || {
     samedaydeskPayment: {
@@ -977,6 +980,7 @@ function emitEvidenceTestResponse(telemetry, {
   const res = evidenceTestResponse({ statusCode, headers: responseHeaders, locals: runtimeLocals });
   let nextRuns = 0;
   telemetry.middleware(req, res, () => { nextRuns += 1; });
+  afterSnapshot(req);
   for (const chunk of responseChunks.slice(0, -1)) res.write(chunk);
   res.end(responseChunks.at(-1));
   res.finish();
@@ -1058,8 +1062,13 @@ test("private paid-success evidence records exact x402 and MPP HTTP attribution"
     originalUrl: "/extract?url=https%3A%2F%2Fprivate.example%2Fraw-query-secret",
     headers: {
       "payment-signature": x402Credential,
-      "user-agent": "private-x402-agent/1.0",
+      "user-agent": "x402-fetch/1.0 (private-x402-agent)",
+      referer: "https://github.com/synthetic-initial-path",
       "x-samedaydesk-agent-source": "agentictrade-v1",
+    },
+    afterSnapshot(req) {
+      req.headers["user-agent"] = "Claude-User/2.0 (mutated-private-agent)";
+      req.headers.referer = "https://claude.ai/synthetic-mutated-path";
     },
     query: { url: "https://private.example/raw-query-secret" },
     rawBody: Buffer.from('{"rawBodySecret":"x402-body-private"}'),
@@ -1104,9 +1113,12 @@ test("private paid-success evidence records exact x402 and MPP HTTP attribution"
   assert.deepEqual(rows.map((row) => row.route), ["/extract", "/read"]);
   assert.deepEqual(rows.map((row) => row.source), ["agentictrade", "mpp-ecosystem"]);
   assert.deepEqual(rows.map((row) => row.payerClass), ["independent", "validation"]);
+  assert.equal(rows[0].userAgentPrefix, "x402-fetch");
+  assert.equal(rows[0].refererHost, "github.com");
+  assert.doesNotMatch(JSON.stringify(rows), /synthetic-(initial|mutated)-path|private-x402-agent|mutated-private-agent/);
   assert.deepEqual(rows.map((row) => row.settlementReference), [x402Reference, mppReference]);
   for (const row of rows) {
-    assert.equal(row.v, 1);
+    assert.equal(row.v, 2);
     assert.match(row.id, /^[0-9a-f-]{36}$/);
     assert.match(row.requestDigest, /^[0-9a-f]{64}$/);
     assert.match(row.credentialFingerprint, /^[0-9a-f]{64}$/);
@@ -1355,9 +1367,11 @@ test("paid-success evidence serialization contains no supplied raw private value
   assert.equal(row.source, "direct-or-unattributed");
   assert.equal(row.payerClass, "unclassified");
   assert.deepEqual(Object.keys(row).sort(), [
-    "credentialFingerprint", "id", "method", "originClass", "payerClass", "paymentProtocol",
+    "clientFamily", "credentialFingerprint", "declaredRoleRelation", "id", "ingressProof", "method", "originClass", "payerClass", "paymentProtocol",
+    "rangeProof", "rangeProvider", "rangeReceivedAt", "rangeRole", "rangeSource", "refererHost", "refererState",
     "requestDigest", "requestStartedAt", "responseDigest", "responseFinishedAt", "route",
-    "runtimeAttribution", "settlementReference", "source", "v", "validatorAuthority",
+    "runtimeAttribution", "sailVerification", "settlementReference", "signatureAgentHost", "signatureAgentState", "signatureAlgorithm",
+    "signatureProfile", "signatureState", "signatureVerification", "source", "userAgentPrefix", "userAgentState", "v", "validatorAuthority",
     "validatorSource", "validatorVerdict",
   ]);
   await rm(dataDir, { recursive: true, force: true });
@@ -2807,7 +2821,8 @@ test("two rotations erase an older construction event and keep the 90-day zero u
   await rm(dataDir, { recursive: true, force: true });
 });
 
-test("incomplete 90-day coverage reports retained bounds and does not treat a zero as a full-window result", async () => {
+test("incomplete 90-day coverage reports retained bounds and does not treat a zero as a full-window result", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-21T12:00:00Z") });
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "commerce-incomplete-90d-"));
   const start = "2026-08-20T21:53:22.761Z";
   const end = "2026-08-21T00:21:21.579Z";
@@ -3140,7 +3155,8 @@ test("metrics still clipped by externalSince include that cutoff in coverage", a
   await rm(dataDir, { recursive: true, force: true });
 });
 
-test("one retained event does not expose exact timestamps or millisecond values", async () => {
+test("one retained event does not expose exact timestamps or millisecond values", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-08-21T12:00:00Z") });
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "commerce-one-event-privacy-"));
   const ts = "2026-08-19T13:07:41.319Z";
   const tsMs = Date.parse(ts);

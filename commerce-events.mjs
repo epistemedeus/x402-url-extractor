@@ -18,6 +18,10 @@ export {
 } from "./commerce-prospective-retention.mjs";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { getAddress } from "viem";
+import { requestCallerObservations } from "./caller-attribution.mjs";
+import { createAttributionIngress, safeIngressObservation } from "./traffic-ingress.mjs";
+import { PAID_SUCCESS_V2, paidSuccessCallerObservations } from "./http-delivery-evidence/historical.mjs";
+import { canonicalMcpFunnelRow, mcpFunnelRow, summarizeMcpFunnel } from "./mcp-funnel.mjs";
 import { attachCallerResultFeedbackHeader } from "./caller-result-feedback.mjs";
 import { appendFile, chmod, lstat, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -874,6 +878,10 @@ export function normalizeCommercePayerClasses(value) {
   return normalized;
 }
 
+export function knownPaymentClass(value) {
+  return PAYMENT_CLASSES.has(value) || value === "unclassified" ? value : null;
+}
+
 function decodePaymentMetadata(headers) {
   const encoded = PAYMENT_HEADERS.map((name) => headerValue(headers, name)).find(Boolean);
   if (encoded) {
@@ -1405,6 +1413,7 @@ function emptyAttemptRead() {
   return {
     events: [],
     mcpTypedEvents: [],
+    mcpFunnelRows: [],
     unusableRecordCount: 0,
     unverifiedJournalCutCount: 0,
     mcpTypedUnusableRecordCount: 0,
@@ -1425,6 +1434,7 @@ function considerNewest(newest, ms) {
 function parseAttemptBuffer(buffer, internalToken) {
   const events = [];
   const mcpTypedEvents = [];
+  const mcpFunnelRows = [];
   let unusableRecordCount = 0;
   let unverifiedJournalCutCount = 0;
   let mcpTypedUnusableRecordCount = 0;
@@ -1456,6 +1466,12 @@ function parseAttemptBuffer(buffer, internalToken) {
         newestRetainedMs = considerNewest(newestRetainedMs, eventTimestampMs(parsed));
         continue;
       }
+      const funnel = canonicalMcpFunnelRow(parsed);
+      if (funnel) {
+        mcpFunnelRows.push(funnel);
+        newestRetainedMs = considerNewest(newestRetainedMs, Date.parse(funnel.ts));
+        continue;
+      }
       unusableRecordCount += 1;
       if (declaresMcpTypedSource(parsed)) mcpTypedUnusableRecordCount += 1;
     } catch {
@@ -1465,6 +1481,7 @@ function parseAttemptBuffer(buffer, internalToken) {
   return {
     events,
     mcpTypedEvents,
+    mcpFunnelRows,
     unusableRecordCount,
     unverifiedJournalCutCount,
     mcpTypedUnusableRecordCount,
@@ -2080,6 +2097,13 @@ function isCanonicalCommerceEvent(value) {
   return value.result === eventResult(value);
 }
 
+export function paidHttpWalletBinding(event) {
+  if (!isCanonicalCommerceEvent(event) || event.result !== "paid_success" || event.replayed
+    || !event.settlementReference || !isCanonicalActorKey(event.paymentActor)
+    || !isCanonicalActorKey(event.actorEpoch)) return null;
+  return { epoch: event.actorEpoch, payer: event.paymentActor };
+}
+
 function hasOwn(value, key) {
   return value != null && Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -2454,17 +2478,25 @@ const PAID_SUCCESS_EVIDENCE_KEYS = Object.freeze([
   "validatorSource",
   "validatorVerdict",
 ]);
+const PAID_SUCCESS_V2_KEYS = Object.freeze([
+  ...PAID_SUCCESS_EVIDENCE_KEYS,
+  ...Object.keys(paidSuccessCallerObservations(null)),
+].sort());
 
 function isCanonicalPaidSuccessEvidence(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value.v !== 1 && value.v !== PAID_SUCCESS_V2) return false;
+  const required = value.v === PAID_SUCCESS_V2 ? PAID_SUCCESS_V2_KEYS : PAID_SUCCESS_EVIDENCE_KEYS;
   const keys = Object.keys(value).sort();
   if (
-    keys.length !== PAID_SUCCESS_EVIDENCE_KEYS.length
-    || keys.some((key, index) => key !== PAID_SUCCESS_EVIDENCE_KEYS[index])
+    keys.length !== required.length
+    || keys.some((key, index) => key !== required[index])
   ) {
     return false;
   }
-  if (value.v !== 1 || !isCanonicalEventId(value.id)) return false;
+  if (value.v === PAID_SUCCESS_V2
+    && Object.entries(paidSuccessCallerObservations(value)).some(([key, field]) => value[key] !== field)) return false;
+  if (!isCanonicalEventId(value.id)) return false;
   const startedAtMs = canonicalIsoTimestampMs(value.requestStartedAt);
   const finishedAtMs = canonicalIsoTimestampMs(value.responseFinishedAt);
   if (startedAtMs === null || finishedAtMs === null || finishedAtMs < startedAtMs) return false;
@@ -2510,6 +2542,7 @@ function canonicalPaidSuccessEvidence(value) {
       validatorVerdict: value?.validatorVerdict,
       validatorAuthority: value?.validatorAuthority,
       validatorSource: value?.validatorSource,
+      ...(value?.v === PAID_SUCCESS_V2 ? paidSuccessCallerObservations(value) : {}),
     };
     return isCanonicalPaidSuccessEvidence(canonical) ? Object.freeze(canonical) : null;
   } catch {
@@ -3825,6 +3858,7 @@ export function createCommerceTelemetry({
   retentionSegments,
   aggregateMaxBytes,
   maxAgeMs,
+  attributionIngress = createAttributionIngress(),
 } = {}) {
   const actorEpoch = createHmac("sha256", secret).update("samedaydesk.actor-epoch.v1").digest("hex").slice(0, 24);
   if (!Number.isSafeInteger(writerProcessCount) || writerProcessCount !== 1) {
@@ -4168,6 +4202,17 @@ export function createCommerceTelemetry({
     });
   }
 
+  function mcpFunnelObserver(req, attestedAttribution) {
+    const declared = classifyAgentDiscoverySource(headerValue(req.headers, "user-agent"));
+    const origin = commerceOriginClass(req, internalToken, declared, false);
+    const validation = Boolean(verifyMcpTypedAttribution(attestedAttribution, secret));
+    return (exchange) => {
+      if (exchange === null) return;
+      const row = mcpFunnelRow(exchange, origin, validation, new Date().toISOString());
+      if (row) enqueueExclusive(() => appendEvent(row)).catch(() => {});
+    };
+  }
+
   // Registration is process-local: a restart never backdates transport coverage.
   const pageChangeCapture = new Map();
   function freePageChangeObserver(transport, options = {}) {
@@ -4380,6 +4425,11 @@ export function createCommerceTelemetry({
           && typeof credential === "string"
           && credential.length > 0
         ) {
+          const caller = requestCallerObservations(req, startedAt);
+          let ingress = null;
+          try {
+            ingress = safeIngressObservation(attributionIngress?.observe(req, caller.userAgentPrefix, startedAt));
+          } catch { /* Optional attribution cannot suppress evidence. */ }
           paidEvidenceRequest = Object.freeze({
             requestStartedAt: new Date(startedAt).toISOString(),
             method: exactMethod,
@@ -4391,6 +4441,7 @@ export function createCommerceTelemetry({
             paymentProtocol: evidenceProtocol,
             requestDigest: paidEvidenceRequestDigest(exactMethod, exactTarget, rawBody),
             credentialFingerprint: paidEvidenceCredentialFingerprint(secret, credential),
+            attribution: Object.freeze({ ...caller, ...ingress }),
           });
         }
       } catch {
@@ -4570,7 +4621,7 @@ export function createCommerceTelemetry({
         const selectedProtocol = runtimePaymentProtocol(res);
         if (responseDigest && selectedProtocol === paidEvidenceRequest.paymentProtocol) {
           paidEvidence = {
-            v: 1,
+            v: PAID_SUCCESS_V2,
             id: eventId,
             requestStartedAt: paidEvidenceRequest.requestStartedAt,
             responseFinishedAt,
@@ -4588,6 +4639,7 @@ export function createCommerceTelemetry({
             validatorVerdict: PAID_EVIDENCE_VALIDATOR_VERDICT,
             validatorAuthority: PAID_EVIDENCE_VALIDATOR_AUTHORITY,
             validatorSource: PAID_EVIDENCE_VALIDATOR_SOURCE,
+            ...paidEvidenceRequest.attribution,
           };
           httpDeliveryRecord = buildHttpDeliveryValidationRecord({
             method: paidEvidenceRequest.method,
@@ -5096,6 +5148,8 @@ export function createCommerceTelemetry({
 
     const publicSnapshot = {
       generatedAt,
+      mcpFunnel: summarizeMcpFunnel(segmentReads.flatMap(read => read.mcpFunnelRows),
+        windowCutoff, generatedAtMs, CANONICAL_EVENT_ORIGIN_CLASSES),
       actorContinuity: {
         scope: "key_generation_pseudonyms",
         currentEpoch: actorEpoch,
@@ -5376,6 +5430,7 @@ export function createCommerceTelemetry({
     storageStatus,
     appendMcpTypedDecision,
     mcpTypedAttributionForRequest,
+    mcpFunnelObserver,
     mcpTypedDeclaredSourceForRequest,
     observeRetainedUse,
     observeMockedSettlementBoundary,

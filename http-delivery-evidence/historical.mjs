@@ -1,6 +1,9 @@
 import { DIGEST_HEX_RE } from "./digest.mjs";
+import { NO_CALLER_OBSERVATIONS, safeCallerObservations } from "../caller-attribution.mjs";
+import { safeIngressObservation } from "../traffic-ingress.mjs";
 
 export const HISTORICAL_V1 = 1;
+export const PAID_SUCCESS_V2 = 2;
 export const HISTORICAL_VALIDATOR_VERDICT = "not_checked";
 export const HISTORICAL_VALIDATOR_AUTHORITY = "none";
 export const HISTORICAL_VALIDATOR_SOURCE = "http_runtime_not_checked";
@@ -49,8 +52,11 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
  */
 export function isHistoricalV1PaidSuccess(value, options = {}) {
   void options.currentValidatorVerdict;
+  return value?.v === HISTORICAL_V1 && hasPaidSuccessFields(value);
+}
+
+function hasPaidSuccessFields(value) {
   if (!isPlainObject(value)) return false;
-  if (value.v !== HISTORICAL_V1) return false;
   for (const key of HISTORICAL_V1_REQUIRED_KEYS) {
     if (!Object.hasOwn(value, key)) return false;
   }
@@ -69,6 +75,21 @@ export function isHistoricalV1PaidSuccess(value, options = {}) {
   if (!ISO_RE.test(value.requestStartedAt) || !ISO_RE.test(value.responseFinishedAt)) return false;
   if (value.paymentProtocol !== "x402" && value.paymentProtocol !== "mpp") return false;
   return true;
+}
+
+export function paidSuccessCallerObservations(value) {
+  try {
+    if (value?.v === PAID_SUCCESS_V2) {
+      return { ...safeCallerObservations(value), ...safeIngressObservation(value) };
+    }
+  } catch { /* Optional fields must not invalidate a paid-success row. */ }
+  return { ...NO_CALLER_OBSERVATIONS, ...safeIngressObservation(null) };
+}
+
+export function decodePaidSuccessEvidence(value) {
+  if (!hasPaidSuccessFields(value) || ![HISTORICAL_V1, PAID_SUCCESS_V2].includes(value.v)) return null;
+  const core = Object.fromEntries(HISTORICAL_V1_REQUIRED_KEYS.map(key => [key, value[key]]));
+  return { ...core, ...paidSuccessCallerObservations(value) };
 }
 
 /** Diagnostic helper only. Must not be used as join Map identity. */
