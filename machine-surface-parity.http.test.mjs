@@ -27,7 +27,7 @@ import { CDP_RESOURCE_DESCRIPTION_MAX_CODE_POINTS } from "./x402-resource-compat
 import { validatePaymentRequiredHeader } from "./bazaar-contract-audit.mjs";
 import { SELLER_INTEGRITY_AUDIT_EXAMPLE, sellerIntegrityAuditOutputSchema } from "./seller-integrity-audit.mjs";
 import { mirrorLegacyX402Body } from "./x402-legacy-body.mjs";
-import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
+import { receiveHeaderBlock, receiveHttp1Response, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
 import { activeNoHumansClaimProof } from "./nohumans-claim-proof.mjs";
 import { walletPolicyConformance } from "./wallet-policy-conformance.mjs";
 import { statefulWalletPolicyConformance } from "./stateful-wallet-policy-conformance.mjs";
@@ -43,6 +43,7 @@ const SNAPSHOT_MISSING_FROM_LLMS = [
   "/chain/solana-transaction-receipt",
 ];
 const CIRCLE_ROUTE = "/gateway/commerce/payment-offer-preflight";
+const EIN_PRECHECK = "/commerce/ein-intake-precheck";
 const SELLER_INTEGRITY_ROUTE = "/commerce/seller-integrity-audit";
 const REQUIRED_AUDIT = `${SELLER_INTEGRITY_ROUTE}?origin=https%3A%2F%2Fagents.samedaydesk.com&route=%2Fcommerce%2Fpayment-offer-preflight`;
 const COMPLETE_AUDIT = `${REQUIRED_AUDIT}&requiredPaths=decision%2Coffers`;
@@ -208,7 +209,11 @@ async function readUnpaidChallenge(base, item) {
     init.headers["content-type"] = "application/json";
     init.body = JSON.stringify(item.request?.example?.body || {});
   }
-  const response = await fetch(target, init);
+  const response = declared.pathname === EIN_PRECHECK
+    ? await receiveHttp1Response(target, { ...init, headers: {
+      Host: declared.host, "X-Forwarded-Proto": "https", "X-Pilot-QA": "1",
+    } })
+    : await fetch(target, init);
   assert.equal(response.status, 402, `${method} ${declared.pathname} ${response.status}`);
   const encoded = response.headers.get("payment-required");
   assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: true, errors: [] });
@@ -629,7 +634,8 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   assert.equal(mcpDescriptor.registered, true);
   const catalogAgreement = compareMcpCatalog(mcpDescriptor, mcpTools);
   assert.equal(catalogAgreement.ok, true, JSON.stringify(catalogAgreement.differences));
-  assert.equal(manifest.items.length, 24);
+  assert.equal(manifest.items.length, 25);
+  assert.equal(manifest.items.filter(item => item.resource.routeTemplate === EIN_PRECHECK).length, 1);
   const declaredAgentSources = listDeclaredAgentDiscoverySources();
   assert.deepEqual(
     catalog.acquisition.declaredSourceHeader.allowedValues,
@@ -639,8 +645,9 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   assert.match(skill, /X-SameDayDesk-Agent-Source: agentcash-v1/);
   assert.match(skill, /Optional|optional/);
   for (const item of manifest.items) {
-    assert.equal(item.resource.serviceName, "SameDayDesk");
-    assert.equal(item.resource.iconUrl, "https://samedaydesk.com/favicon.svg");
+    const isPrecheck = item.resource.routeTemplate === EIN_PRECHECK;
+    assert.equal(item.resource.serviceName, isPrecheck ? "EIN.LLC" : "SameDayDesk");
+    assert.equal(item.resource.iconUrl, isPrecheck ? "https://ein.llc/apple-touch-icon.png" : "https://samedaydesk.com/favicon.svg");
     assert.ok(Array.isArray(item.resource.tags) && item.resource.tags.length > 0);
     const { challenge, legacy } = await readUnpaidChallenge(base, item);
     assert.equal(challenge.x402Version, 2);

@@ -119,7 +119,7 @@ function assertQuote(response, route) {
   assert.equal(quote.resource.serviceName, "EIN.LLC");
   assert.equal(quote.resource.description, "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.");
   assert.equal(quote.resource.iconUrl, "https://ein.llc/apple-touch-icon.png");
-  assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee"]);
+  assert.deepEqual(quote.resource.tags, ["company-formation", "ein-filing", "state-filing-fee", "intake-precheck", "x402"]);
   assert.equal(quote.accepts[0].amount, "1000");
   assert.equal(quote.accepts[0].network, network);
   assert.equal(quote.accepts[0].scheme, "exact");
@@ -360,4 +360,21 @@ function evidenceRequestDigest(target) {
 
 test("ordinary telemetry classifies the exact precheck as paid", () => {
   assert.deepEqual(classifyCommerceRoute(path), { route: path, kind: "paid", matched: true });
+});
+
+test("expired terms refuse bare and parameterized precheck discovery", async () => {
+  const before = calls.length;
+  await stopMerchant();
+  await startMerchant(Date.UTC(2027, 0, 1));
+  for (const route of [path, newLlc]) {
+    const refused = await send(route);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.body.code, "precheck_terms_expired");
+    assert.equal(refused.body.charged, false);
+    assert.equal(refused.headers["payment-required"], undefined);
+    assert.equal(refused.headers["www-authenticate"], undefined);
+  }
+  const unrelated = await send("/read");
+  assert.equal(unrelated.status, 402);
+  assert.equal(calls.length, before);
 });

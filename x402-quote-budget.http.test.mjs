@@ -1465,7 +1465,7 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
   const recovered = await request(base, resource(search, { query: "API discovery", requiredPaths: "data.id" }), headers);
   assert.equal(recovered.status, 402);
   assert.deepEqual(validatePaymentRequiredHeader(recovered.headers["payment-required"]), { valid: true, errors: [] });
-  const missingAuditInput = await request(base, audit, headers);
+  const missingAuditInput = await request(base, resource(audit, { origin: "https://ein.llc" }), headers);
   assert.equal(missingAuditInput.status, 400);
   assert.equal(JSON.parse(missingAuditInput.body).charged, false);
   assert.equal(missingAuditInput.headers["payment-required"], undefined);

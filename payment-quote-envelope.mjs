@@ -171,15 +171,17 @@ export function* compactQuoteBazaar(bazaar, resourceUrl) {
   yield* legacyCompactQuoteBazaar(bazaar);
 }
 
-function* indexedQuoteBazaar(bazaar, profile) {
+function* indexedQuoteBazaar(bazaar, profile, preserveInput = false) {
   const { queryParams, example, compactSchema, requiredQueryFallback } = profile.indexed;
   const candidates = [{ outputSchema: profile.schema }];
   if (compactSchema) candidates.push({ outputSchema: compactSchema });
-  if (requiredQueryFallback) candidates.push({ outputSchema: compactSchema ?? profile.schema, requiredQueryOnly: true });
+  if (requiredQueryFallback && !preserveInput) {
+    candidates.push({ outputSchema: compactSchema ?? profile.schema, requiredQueryOnly: true });
+  }
   for (const { outputSchema, requiredQueryOnly } of candidates) {
     const typed = typedQuoteBazaar(bazaar, outputSchema);
     if (!typed) return;
-    if (queryParams) typed.info.input.queryParams = queryParams;
+    if (queryParams && !preserveInput) typed.info.input.queryParams = queryParams;
     // Keep the required constructible request and typed result when the full
     // input shape cannot share the configured dual-rail quote envelope.
     if (requiredQueryOnly) keepRequiredFields(typed.info.input, typed.schema.properties.input, "queryParams");
@@ -227,7 +229,7 @@ function* essentialBazaar(bazaar) {
   }
 }
 
-function* requiredBazaarCandidates(bazaar, profile) {
+function* requiredBazaarCandidates(bazaar, profile, canonicalBareDiscovery = false) {
   if (!bazaar || !profile?.indexed) return;
   const requiredOutput = profile.indexed.compactSchema ?? profile.schema;
   const output = bazaar.schema?.properties?.output?.properties?.example;
@@ -235,21 +237,23 @@ function* requiredBazaarCandidates(bazaar, profile) {
   let smallest = fullFitsContract ? bazaar : undefined;
   let smallestBytes = smallest ? Buffer.byteLength(JSON.stringify(smallest)) : Infinity;
   if (fullFitsContract) yield { declaration: bazaar };
-  for (const declaration of indexedQuoteBazaar(bazaar, profile)) {
+  for (const declaration of indexedQuoteBazaar(bazaar, profile, canonicalBareDiscovery)) {
     yield { declaration };
+    if (canonicalBareDiscovery) continue;
     const bytes = Buffer.byteLength(JSON.stringify(declaration));
     if (bytes < smallestBytes) {
       smallest = declaration;
       smallestBytes = bytes;
     }
   }
-  if (!smallest) return;
+  if (!smallest || canonicalBareDiscovery) return;
   for (const declaration of essentialBazaar(smallest)) {
     if (validBazaar(declaration)) yield { declaration, essential: true };
   }
 }
 
 function fitRequiredQuote(response, setHeader, quote, description, profile) {
+  const canonicalBareDiscovery = response.locals?.canonicalBareDiscovery === true;
   const { bazaar, ...financial } = quote.extensions ?? {};
   const resource = { ...quote.resource, description };
   // Optional display metadata remains available in the full response and catalog.
@@ -257,14 +261,14 @@ function fitRequiredQuote(response, setHeader, quote, description, profile) {
   const limitedTags = { ...withoutIcon, tags: resource.tags?.slice(0, 1) };
   const displays = [resource];
   if (resource.iconUrl !== undefined) displays.push(withoutIcon);
-  if (resource.tags?.length > 1) displays.push(limitedTags);
+  if (!canonicalBareDiscovery && resource.tags?.length > 1) displays.push(limitedTags);
   const { mimeType: _mimeType, ...essentialResource } = limitedTags;
   const { error, ...essentialQuote } = quote;
   if (error && error !== "Payment required") essentialQuote.error = error;
-  for (const { declaration, essential } of requiredBazaarCandidates(bazaar, profile)) {
+  for (const { declaration, essential } of requiredBazaarCandidates(bazaar, profile, canonicalBareDiscovery)) {
     for (const display of essential ? [essentialResource] : displays) {
       setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
-        ...(essential ? essentialQuote : quote),
+        ...(essential || canonicalBareDiscovery ? essentialQuote : quote),
         resource: display, extensions: { ...financial, bazaar: declaration },
       }));
       if (fitsHttp1Quote(response)) return true;

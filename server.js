@@ -600,10 +600,13 @@ let browserPaidMethods;
 app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
 app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
-if (NETWORK === EIN_PRECHECK_NETWORK) {
-  app.use((req, res, next) => isEinPrecheckRequest(req, x402HttpServer, PUBLIC_URL)
-    ? validateEinPrecheck(req, res, next, PUBLIC_URL) : next());
-}
+app.use((req, res, next) => {
+  if (isCanonicalBareDiscoveryRequest(req)) res.locals.canonicalBareDiscovery = true;
+  if (NETWORK === EIN_PRECHECK_NETWORK && isEinPrecheckRequest(req, x402HttpServer, PUBLIC_URL)) {
+    return validateEinPrecheck(req, res, next, PUBLIC_URL);
+  }
+  return next();
+});
 const jsonParser = express.json({
   limit: ORDINARY_HTTP_JSON_MAX_BYTES,
   type: ["application/json", "application/*+json"],
@@ -1632,9 +1635,16 @@ app.get(serviceDeploymentPublication.paths.publicKey, (_req, res) => {
 
 app.get(["/.well-known/x402", "/.well-known/x402.json", "/x402.json", "/api/x402"], (_req, res) => {
   const catalog = machineActionCatalog();
+  const precheck = einPrecheck?.resource;
   const items = buildX402ManifestItems({
-    resources: RESOURCES,
-    actions: catalog.actions,
+    resources: precheck ? [...RESOURCES, precheck] : RESOURCES,
+    actions: precheck ? [...catalog.actions, {
+      method: "GET",
+      route: EIN_PRECHECK_PATH,
+      priceAtomicUsdc: precheck.amount,
+      supportedRails: resourceIdentityFor(precheck).supportedRails,
+      request: projectDiscoveryRequest(precheck.url, "GET", getDiscoveryRequestContract(`GET ${EIN_PRECHECK_PATH}`)),
+    }] : catalog.actions,
     acceptsFor,
     ...(catalog.alternateAccess ? {
       alternate: {
@@ -2510,6 +2520,24 @@ const isUnsignedDiscoveryProbe = (req) => (
   && !hasPaymentCredential(req)
 );
 
+// These literal GETs expose a route's discovery challenge without introducing
+// an executable default query. A retry with inputs goes through normal validation.
+const canonicalBareDiscoveryRoutes = new Set([
+  "/read",
+  SELLER_INTEGRITY_AUDIT_ROUTE,
+  ...(NETWORK === EIN_PRECHECK_NETWORK ? [EIN_PRECHECK_PATH] : []),
+]);
+
+function isCanonicalBareDiscoveryRequest(req) {
+  return canonicalBareDiscoveryRoutes.has(req.originalUrl)
+    && isUnsignedDiscoveryProbe(req)
+    && `${req.protocol}://${req.get("host")}` === new URL(PUBLIC_URL).origin
+    && !hasRawRequestHeader(req, "authorization")
+    && !hasRawRequestHeader(req, "x-samedaydesk-internal")
+    && !hasRawRequestHeader(req, "transfer-encoding")
+    && (!hasRawRequestHeader(req, "content-length") || req.get("content-length") === "0");
+}
+
 function unchargedInvalidRequest(res, error) {
   return res.set("Cache-Control", "no-store").status(400).json({ ok: false, error, charged: false });
 }
@@ -2549,7 +2577,7 @@ function requireStringQuery(req, res, next, {
   validate = () => true,
   allowBareDiscovery = true,
 }) {
-  if (allowBareDiscovery && isUnsignedDiscoveryProbe(req)) return next();
+  if (res.locals.canonicalBareDiscovery || (allowBareDiscovery && isUnsignedDiscoveryProbe(req))) return next();
   const value = aliases.map((name) => req.query[name]).find(Boolean);
   let valid = false;
   try {
@@ -2602,6 +2630,7 @@ app.get("/enrich", (req, res, next) => requireStringQuery(req, res, next, {
   allowBareDiscovery: false,
 }));
 app.get(SELLER_INTEGRITY_AUDIT_ROUTE, (req, res, next) => {
+  if (res.locals.canonicalBareDiscovery) return next();
   try {
     res.locals.sellerIntegrityAuditInput = normalizeSellerIntegrityAuditInput(req.query);
     return next();
@@ -4238,6 +4267,7 @@ app.use((req, res, next) => {
   if (res.locals?.samedaydeskPayment?.protocol === "mpp") return next();
   return x402Paywall(req, res, (error) => {
     if (error) return next(error);
+    if (res.locals.canonicalBareDiscovery) return unchargedInvalidRequest(res, "execution requires query inputs");
     res.locals = res.locals || {};
     res.locals.samedaydeskPayment = Object.freeze({ protocol: "x402" });
     return next();

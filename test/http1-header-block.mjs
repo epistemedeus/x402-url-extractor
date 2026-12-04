@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { validateHeaderName, validateHeaderValue } from "node:http";
+import { request, validateHeaderName, validateHeaderValue } from "node:http";
 import { createConnection } from "node:net";
 
 const endOfHead = Buffer.from("\r\n\r\n");
@@ -56,5 +56,22 @@ export function receiveHeaderBlock(base, route, forwardedHost, headers = {}, { m
         socket.destroy(new Error("HTTP header block exceeds capture limit"));
       }
     });
+  });
+}
+
+// A fixture can receive the body from the configured merchant origin. Node
+// fetch owns the Host header, so use HTTP/1 directly for that case.
+export function receiveHttp1Response(url, { method, headers, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method, headers }, async (res) => {
+      try {
+        const bytes = Buffer.concat(await Array.fromAsync(res));
+        resolve(new Response(bytes.length ? bytes : null, { status: res.statusCode, headers: res.headers }));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.setTimeout(5000, () => req.destroy(new Error("Gateway fixture request timed out")));
+    req.on("error", reject).end(body);
   });
 }
