@@ -361,3 +361,20 @@ function evidenceRequestDigest(target) {
 test("ordinary telemetry classifies the exact precheck as paid", () => {
   assert.deepEqual(classifyCommerceRoute(path), { route: path, kind: "paid", matched: true });
 });
+
+test("expired terms refuse bare and parameterized precheck discovery", async () => {
+  const before = calls.length;
+  await stopMerchant();
+  await startMerchant(Date.UTC(2027, 0, 1));
+  for (const route of [path, newLlc]) {
+    const refused = await send(route);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.body.code, "precheck_terms_expired");
+    assert.equal(refused.body.charged, false);
+    assert.equal(refused.headers["payment-required"], undefined);
+    assert.equal(refused.headers["www-authenticate"], undefined);
+  }
+  const unrelated = await send("/read");
+  assert.equal(unrelated.status, 402);
+  assert.equal(calls.length, before);
+});

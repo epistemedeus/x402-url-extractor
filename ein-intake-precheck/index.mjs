@@ -129,9 +129,10 @@ export function validateEinPrecheck(req, res, next, publicUrl) {
   return next();
 }
 
-export function requireCurrentEinPrecheck(_req, res, next) {
+export function requireCurrentEinPrecheck(req, res, next) {
   // Completed payments can still recover through the existing replay path.
-  if (res.locals.einPrecheck && new Date().toISOString().slice(0, 10) > terms.validThrough) {
+  const isBarePrecheck = res.locals.canonicalBareDiscovery && req.path === EIN_PRECHECK_PATH;
+  if ((res.locals.einPrecheck || isBarePrecheck) && new Date().toISOString().slice(0, 10) > terms.validThrough) {
     return res.status(503).json({ ...invalid("precheck_terms_expired"), skillUrl });
   }
   return next();
