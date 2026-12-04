@@ -10,6 +10,7 @@ import path from "node:path";
 import { isCanonicalMcpTypedCommerceEvent } from "./commerce-events.mjs";
 import { SCHEMA_VERSION } from "./commerce-settlement-reconciler.mjs";
 import { buildCommercePaymentEvidenceReadout } from "./commerce-payment-evidence.mjs";
+import { summarizeAttributionCohorts } from "./commerce-attribution-cohorts.mjs";
 import {
   FORWARD_BINDING_FILENAME,
   FORWARD_BINDING_ROTATED_FILENAME,
@@ -29,7 +30,8 @@ import { digestMcpCallId, digestMcpDeliveryBinding } from "./http-delivery-evide
 import {
   PAID_EVIDENCE_FILENAME,
   PAID_EVIDENCE_ID_PATTERN,
-  isHistoricalV1PaidSuccess,
+  decodePaidSuccessEvidence,
+  paidSuccessCallerObservations,
   parseNdjson,
 } from "./http-delivery-evidence/historical.mjs";
 import {
@@ -143,8 +145,8 @@ function classifyMcpLine(row) {
 }
 
 function eventCanonicalOf(paid, typed) {
-  if (paid && typed) return "http_v1+mcp_typed_outcome";
-  if (paid) return "http_v1";
+  if (paid && typed) return `http_v${paid.v}+mcp_typed_outcome`;
+  if (paid) return `http_v${paid.v}`;
   if (typed) return "mcp_typed_outcome";
   return null;
 }
@@ -264,6 +266,7 @@ function blankRow(fields) {
     outcomeDelivery: fields.outcomeDelivery ?? "absent",
     taskRefBound: Boolean(fields.taskRefBound),
     eventCanonical: fields.eventCanonical ?? null,
+    callerObservations: paidSuccessCallerObservations(fields.paid),
     ...(fields.local ? { local: fields.local } : {}),
   };
 }
@@ -336,6 +339,8 @@ export function joinOrdinaryDeliveries({
   includeLocalIds = false,
   rejectedLineCounts = [],
   deliveryJournalCoverage = null,
+  commerceEvents = [],
+  finalizedReceipts = [],
 } = {}) {
   const startMs = Date.parse(windowStart || "");
   const endMs = Date.parse(windowEnd || "");
@@ -345,9 +350,10 @@ export function joinOrdinaryDeliveries({
   const paidById = new Map();
   const duplicatePaidIds = new Set();
   for (const row of paidEvidence) {
-    if (!isHistoricalV1PaidSuccess(row)) continue;
-    if (paidById.has(row.id)) duplicatePaidIds.add(row.id);
-    else paidById.set(row.id, row);
+    const decoded = decodePaidSuccessEvidence(row);
+    if (!decoded) continue;
+    if (paidById.has(decoded.id)) duplicatePaidIds.add(decoded.id);
+    else paidById.set(decoded.id, decoded);
   }
   const typedById = new Map();
   const duplicateTypedIds = new Set();
@@ -387,6 +393,7 @@ export function joinOrdinaryDeliveries({
   };
   let withheldOutsideWindow = 0;
   const consumedIds = new Set();
+  const cohortCandidates = [];
 
   for (const settlement of settlements) {
     if (!inWindow(settlement.sourceEventTimestamp, startMs, endMs)) {
@@ -574,6 +581,9 @@ export function joinOrdinaryDeliveries({
     } : null);
     const caller = callerFor(callerSubject, callerPaid, settlement.sourceEventId)
       || assessCaller(callerSubject, callerPaid, null);
+    if (judged.disposition === "exact_join" && attached.length + mcpAttachedRecords.length === 1) {
+      cohortCandidates.push({ settlement, paid });
+    }
     const semantic = settlement.route === "/commerce/seller-integrity-audit"
       ? sellerOutcomeForJoin(attached, judged.disposition) : {};
     if (semantic.outcomeSummary) {
@@ -604,6 +614,7 @@ export function joinOrdinaryDeliveries({
       outcomeDelivery: outcome.outcomeDelivery,
       taskRefBound: taskMatches.length === 1,
       eventCanonical,
+      paid: judged.disposition === "conflicting_join" ? null : paid,
       local,
     }));
   }
@@ -631,7 +642,8 @@ export function joinOrdinaryDeliveries({
       sourceEventTimestamp: paid.responseFinishedAt,
       settlementReferencePresent: Boolean(paid.settlementReference),
       paidEvidencePresent: true,
-      eventCanonical: "http_v1",
+      eventCanonical: eventCanonicalOf(paid, null),
+      paid: duplicatePaidIds.has(paid.id) ? null : paid,
       local: includeLocalIds ? {
         sourceEventId: paid.id,
         settlementReference: paid.settlementReference ? String(paid.settlementReference).toLowerCase() : null,
@@ -704,6 +716,10 @@ export function joinOrdinaryDeliveries({
     rows,
     callerResultFeedback: callerFeedbackAggregate(rows),
     sellerAuditOutcomes: sellerAuditOutcomeAggregate(rows),
+    attributionCohorts: summarizeAttributionCohorts(cohortCandidates, commerceEvents, {
+      receipts: finalizedReceipts, source: sourceSha,
+      start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(),
+    }),
   };
 }
 
@@ -767,7 +783,7 @@ function callerFeedbackAggregate(rows) {
   };
 }
 
-export async function readOrdinaryDeliveryStores(dataDir) {
+export async function readOrdinaryDeliveryStores(dataDir, { includeCohortEvents = false } = {}) {
   if (typeof dataDir !== "string" || dataDir.length === 0) throw new Error("data directory is required");
   const info = await stat(dataDir);
   if (!info.isDirectory()) throw new Error("data directory is required");
@@ -798,17 +814,20 @@ export async function readOrdinaryDeliveryStores(dataDir) {
   const paidEvidence = [];
   let badPaid = 0;
   for (const row of parseNdjson(paidText)) {
-    if (isHistoricalV1PaidSuccess(row)) paidEvidence.push(row);
+    const decoded = decodePaidSuccessEvidence(row);
+    if (decoded) paidEvidence.push(decoded);
     else badPaid += 1;
   }
   note(FILE_CLASSES.paidSuccessEvidence, badPaid);
   const typedEvents = [];
+  const commerceEvents = [];
   let badTyped = 0;
   for (const row of parseNdjson(commerceTexts.join("\n"))) {
     if (row?._unparseable) {
       badTyped += 1;
       continue;
     }
+    if (includeCohortEvents && row?.result === "paid_success" && row.settlementReference) commerceEvents.push(row);
     if (isCanonicalMcpTypedCommerceEvent(row)) {
       typedEvents.push(row);
       continue;
@@ -859,6 +878,7 @@ export async function readOrdinaryDeliveryStores(dataDir) {
     settlements,
     paidEvidence,
     typedEvents,
+    ...(includeCohortEvents ? { commerceEvents } : {}),
     validations,
     rejectedValidations,
     mcpDeliveries,
@@ -872,7 +892,9 @@ export async function readOrdinaryDeliveryStores(dataDir) {
 
 export async function receiveOrdinaryDeliveryJoin(options) {
   return admitCommerceJournal(options.dataDir, async () => {
-    const stores = await readOrdinaryDeliveryStores(options.dataDir);
+    const stores = await readOrdinaryDeliveryStores(options.dataDir, {
+      includeCohortEvents: Array.isArray(options.finalizedReceipts) && options.finalizedReceipts.length > 0,
+    });
     const deliveryJournalCoverage = await readDeliveryJournalCoverage(options);
     return joinOrdinaryDeliveries({ ...options, ...stores, deliveryJournalCoverage });
   });

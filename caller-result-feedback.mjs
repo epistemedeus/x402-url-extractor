@@ -29,7 +29,7 @@ import { digestMcpDeliveryBinding } from "./http-delivery-evidence/digest.mjs";
 import {
   PAID_EVIDENCE_FILENAME,
   PAID_EVIDENCE_ID_PATTERN,
-  isHistoricalV1PaidSuccess,
+  decodePaidSuccessEvidence,
   parseNdjson,
 } from "./http-delivery-evidence/historical.mjs";
 import { MCP_MORPHO_RESOURCE, MCP_MORPHO_TOOL } from "./http-delivery-evidence/mcp-delivery.mjs";
@@ -655,7 +655,8 @@ export function createCallerResultFeedbackService({
     const paid = [];
     for (const row of parseNdjson(paidFile.text)) {
       if (row?._unparseable) continue;
-      if (isHistoricalV1PaidSuccess(row)) paid.push(row);
+      const decoded = decodePaidSuccessEvidence(row);
+      if (decoded) paid.push(decoded);
     }
     const validations = [];
     for (const row of parseNdjson(validationFile.text)) {

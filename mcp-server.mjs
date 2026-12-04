@@ -30,6 +30,7 @@ import { merchantMcpStandardSchema, setLegacyMcpToolList } from "./mcp-zod4-wire
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { gatewayMcpQuoteHelp, recordGatewayMcpRefusal } from "./caller-errors/gateway.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { DEFAULT_NEGOTIATED_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { x402ResourceServer } from "@x402/core/server";
 import { PaymentRequiredV2Schema, NetworkSchemaV2 } from "@x402/core/schemas";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -44,6 +45,7 @@ import { assertPreparedMatchesProjection, projectMcpInventory } from "./mcp-cata
 import { MCP_JSON_RPC_MAX_BYTES, mcpJsonRpcOverlimitBody } from "./mcp-json-rpc-limit.mjs";
 import { MCP_SERVER_INPUT_LIMITS } from "./mcp-tool-input-ceiling.mjs";
 import { advertiseDeclaredHttpRoute } from "./mcp-tool-metadata.mjs";
+import { MODERN_MCP_PROTOCOL, observeMcpExchange } from "./mcp-funnel.mjs";
 import {
   buildRegisteredCatalog,
   createMcpTypedTelemetryAttempt,
@@ -53,6 +55,7 @@ import {
 } from "./mcp-typed-telemetry-producer.mjs";
 
 const mcpTypedAttemptAls = new AsyncLocalStorage();
+const mcpFunnelAls = new AsyncLocalStorage();
 const nativePaymentAuthorityAls = new AsyncLocalStorage();
 const mcpHttpRequestAls = new AsyncLocalStorage();
 const mcpFreePageChangeAls = new AsyncLocalStorage();
@@ -846,6 +849,15 @@ function decorateTransportSend(transport, attempt, callerResultFeedbackKey = "",
   };
 }
 
+function observeFunnelSend(transport, exchange, protocol) {
+  if (!exchange) return;
+  const original = transport.send;
+  transport.send = function (message, options) {
+    try { exchange.observe(message, protocol); } catch { /* Observational only. */ }
+    return original.call(this, message, options);
+  };
+}
+
 function createTypedAttemptForBody(body, catalog, onAppend, requestAttribution = null, declaredSource = null) {
   if (!isJsonRpcObject(body) || body.jsonrpc !== "2.0" || body.method !== "tools/call") {
     return { attempt: null };
@@ -1298,7 +1310,20 @@ export async function mountMcp(app, cfg = {}) {
     const compiled = compileModernCatalog(prepared, sdk.fromJsonSchema);
     const seal = { callerResultFeedbackKey, commerceDataDir };
     const handler = sdk.createMcpHandler(
-      () => buildModernServer(sdk, serverInfo, compiled, seal),
+      () => {
+        const product = buildModernServer(sdk, serverInfo, compiled, seal);
+        // The SDK connects the underlying Server only after accepting the
+        // modern protocol envelope. Observe its normal transport sends.
+        const exchange = mcpFunnelAls.getStore();
+        if (exchange) {
+          const connect = product.server.connect;
+          product.server.connect = function (transport) {
+            observeFunnelSend(transport, exchange, MODERN_MCP_PROTOCOL);
+            return connect.call(this, transport);
+          };
+        }
+        return product;
+      },
       { legacy: "reject" },
     );
     modernRuntime = {
@@ -1408,11 +1433,26 @@ export async function mountMcp(app, cfg = {}) {
         declaredSource = null;
       }
     }
+    let funnel = null;
+    if (typeof cfg.observeFunnel === "function") {
+      try {
+        funnel = observeMcpExchange(req.body, catalogByName, isTypedPaymentRequiredResult);
+        if (funnel) {
+          const append = cfg.observeFunnel(req, requestAttribution);
+          const record = (sent) => {
+            try { append(funnel.finish({ status: res.statusCode, sent })); } catch { /* Observational only. */ }
+          };
+          res.once("finish", () => record(true));
+          res.once("close", () => record(false));
+        }
+      } catch { funnel = null; }
+    }
     const created = typedEnabled
       ? createTypedAttemptForBody(req.body, catalogByName, onAppend, requestAttribution, declaredSource)
       : { attempt: null };
     const unknownTool = unknownRegisteredToolError(req.body, catalogByName);
     if (unknownTool) {
+      funnel?.observe(unknownTool);
       if (created.attempt) {
         created.attempt.finalize({
           responseId: Object.hasOwn(req.body, "id") ? req.body.id : null,
@@ -1430,7 +1470,7 @@ export async function mountMcp(app, cfg = {}) {
     const run = async () => {
       if (useModern) {
         try {
-          await modernRuntime.nodeHandler(req, res, req.body);
+          await mcpFunnelAls.run(funnel, () => modernRuntime.nodeHandler(req, res, req.body));
         } catch (e) {
           created.attempt?.noteTransportError();
           if (!res.headersSent) {
@@ -1446,6 +1486,12 @@ export async function mountMcp(app, cfg = {}) {
       }
       const server = makeServer(req.body);
       const transport = new StreamableHTTPServerTransport(transportOptions);
+      if (funnel) {
+        const requested = req.headers["mcp-protocol-version"] ?? DEFAULT_NEGOTIATED_PROTOCOL_VERSION;
+        // An SDK send is reached only after its legacy version admission.
+        // Initialize overrides this with the actual negotiated result.
+        observeFunnelSend(transport, funnel, SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : "unknown");
+      }
       if (created.attempt) decorateTransportSend(transport, created.attempt, callerResultFeedbackKey, commerceDataDir);
       res.on("close", () => {
         try { transport.close(); } catch { /* noop */ }
@@ -1479,7 +1525,7 @@ export async function mountMcp(app, cfg = {}) {
     toolCount: prepared.filter((tool) => tool.free !== true).length,
     freeToolCount: prepared.filter((tool) => tool.free === true).length,
     projection,
-    modernProtocol: modernProtocol ? "2026-07-28" : false,
+    modernProtocol: modernProtocol ? MODERN_MCP_PROTOCOL : false,
     catalog: Object.freeze(Object.fromEntries(
       [...catalogByName.entries()].map(([name, entry]) => [name, entry.binding]),
     )),

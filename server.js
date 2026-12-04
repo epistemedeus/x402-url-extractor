@@ -226,6 +226,7 @@ import {
 import { createCommerceSettlementReconciler } from "./commerce-settlement-reconciler.mjs";
 import { createIdempotencyReplay, DEFAULT_PAID_ROUTES, MCP_RECOVERY_TOOL, trackReplaySettlementAttempts, registerReplayHttpLifecycle } from "./idempotency-replay.mjs";
 import { assertSameMcpProjection, describeMcpCatalog, mcpCatalogCacheControl, projectMcpInventory } from "./mcp-catalog-projection.mjs";
+import { installedAttributionIngress } from "./traffic-ingress.mjs";
 import { registerIndexingPayloadContinuity } from "./indexing-payload-continuity.mjs";
 import {
   PURCHASE_EVIDENCE_MANIFEST_PATH,
@@ -578,6 +579,7 @@ const app = express();
 // Own parsing, observation and refusal before ordinary parsers/payment wrappers.
 // Registration marks the actual mounted capture, including disabled refusals.
 const commerceTelemetry = createCommerceTelemetry({
+  attributionIngress: installedAttributionIngress(),
   writerProcessCount: parseCommerceWriterProcessCount(process.env.COMMERCE_TELEMETRY_WRITER_PROCESSES),
 });
 const extractionTrialBudget = createExtractionTrialBudget();
@@ -4915,6 +4917,7 @@ import("./mcp-server.mjs")
       payTo: PAY_TO,
       serverInfo: { name: "x402-data-gateway", version: SERVICE_VERSION },
       createFreePageChangeObserver: isPageChangeHttpEnabled() ? () => commerceTelemetry.freePageChangeObserver("mcp") : null,
+      observeFunnel: commerceTelemetry.mcpFunnelObserver,
       typedTelemetry: {
         enabled: true,
         onAppend: (decision, requestAttribution, declaredSource, toolDelivery, facilitatorSettlement) =>

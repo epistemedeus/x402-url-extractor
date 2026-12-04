@@ -13,7 +13,7 @@ import { SCHEMA_VERSION } from "./commerce-settlement-reconciler.mjs";
 import {
   digestMcpCallId,
   digestMcpDeliveryBinding,
-  isHistoricalV1PaidSuccess,
+  decodePaidSuccessEvidence,
   openStore,
   parseNdjson,
 } from "./http-delivery-evidence/index.mjs";
@@ -111,7 +111,7 @@ async function readPaid(dataDir) {
   const text = await readFile(path.join(dataDir, FILE_CLASSES.paidSuccessEvidence), "utf8").catch((error) => (
     error?.code === "ENOENT" ? "" : Promise.reject(error)
   ));
-  return parseNdjson(text).filter((row) => isHistoricalV1PaidSuccess(row));
+  return parseNdjson(text).map(decodePaidSuccessEvidence).filter(Boolean);
 }
 
 async function receive(files, { cli = false } = {}) {
@@ -181,7 +181,7 @@ export async function proveMountedDeliveryJoin(dataDir) {
     const found = report.rows[0];
     const disposition = expectedDisposition(captures[0].deliveryClass, captures[0].validatorVerdict);
     assert.equal(found.disposition, disposition, `${row.route} ${captures[0].deliveryClass}`);
-    assert.equal(found.eventCanonical, "http_v1");
+    assert.equal(found.eventCanonical, `http_v${row.v}`);
     assert.equal(found.usefulness, "unknown");
     assert.equal(found.httpAttached, 1);
     assert.equal(found.mcpAttached, 0);

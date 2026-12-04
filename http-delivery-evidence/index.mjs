@@ -24,6 +24,8 @@ export {
   HISTORICAL_V1_REQUIRED_KEYS,
   PAID_EVIDENCE_FILENAME,
   PAID_EVIDENCE_ID_PATTERN,
+  PAID_SUCCESS_V2,
+  decodePaidSuccessEvidence,
   isHistoricalV1PaidSuccess,
   joinKey,
   parseNdjson,

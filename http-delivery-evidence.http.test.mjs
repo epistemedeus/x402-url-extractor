@@ -16,6 +16,7 @@ import {
   RESOURCES,
   SETTLEMENT_CLASS,
   VALIDATION_FILENAME,
+  decodePaidSuccessEvidence,
   digestResponseBytes,
   isHistoricalV1PaidSuccess,
   joinKey,
@@ -205,14 +206,14 @@ function testPayment(challenge) {
 }
 
 async function paidGet(base, route, target, extraHeaders = {}) {
-  const unpaid = await fetch(`${base}${route}?url=${encodeURIComponent(target)}`);
+  const unpaid = await fetch(`${base}${route}?url=${encodeURIComponent(target)}`, { headers: { "X-Pilot-QA": "1" } });
   assert.equal(unpaid.status, 402);
   const challenge = decodePaymentRequired(unpaid);
   const accepted = challenge.accepts.find((entry) => entry.network === NETWORK && entry.scheme === "exact");
   assert.equal(accepted.amount, PRICE_ATOMIC);
   const payment = testPayment(challenge);
   const paid = await fetch(`${base}${route}?url=${encodeURIComponent(target)}`, {
-    headers: { "payment-signature": extraHeaders.payment || payment, ...extraHeaders.headers },
+    headers: { "X-Pilot-QA": "1", "payment-signature": extraHeaders.payment || payment, ...extraHeaders.headers },
   });
   const bytes = Buffer.from(await paid.arrayBuffer());
   let body = null;
@@ -231,7 +232,7 @@ async function waitForRows(file, minCount) {
   throw new Error(`timed out waiting for ${minCount} rows in ${file}`);
 }
 
-test("mounted extract captures HTTP delivery evidence without changing v1 paid-success bytes", { timeout: 120_000 }, async (t) => {
+test("mounted extract and caller feedback carry v2 and preserve the v1 paid-success bytes", { timeout: 120_000 }, async (t) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "http-delivery-http-"));
   const facilitator = await startFakeFacilitator();
   let merchant;
@@ -250,12 +251,18 @@ test("mounted extract captures HTTP delivery evidence without changing v1 paid-s
 
   merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url });
 
-  const ok = await paidGet(merchant.base, "/extract", "https://ok.example/");
+  const ok = await paidGet(merchant.base, "/extract", "https://ok.example/", {
+    headers: { "user-agent": "curl/99.42 (fixture-private-comment)", referer: "https://github.com/fixture-private-path?fixture-private-query",
+      "signature-agent": 'g="https://github.com/fixture-private-key-directory"' },
+  });
   assert.equal(ok.paid.status, 200);
   assert.equal(extractMcpOutputSchema.safeParse(ok.body).success, true);
   assert.equal(digestResponseBytes(ok.bytes), digestResponseBytes(ok.bytes));
 
-  const refused = await paidGet(merchant.base, "/extract", "https://403.example/");
+  const refused = await paidGet(merchant.base, "/extract", "https://403.example/", {
+    headers: { "user-agent": "curl/9, Claude-User/1", referer: "https://127.1/fixture-private-path",
+      "signature-input": "broken-fixture-private-signature" },
+  });
   assert.equal(refused.paid.status, 200);
   assert.equal(refused.body.sourceOk, false);
 
@@ -275,18 +282,26 @@ test("mounted extract captures HTTP delivery evidence without changing v1 paid-s
   assert.equal(replay.headers.get("x-payment-replay"), "hit");
   assert.equal(facilitator.calls.settle, 5);
 
-  const v1 = await waitForRows(path.join(dataDir, PAID_EVIDENCE_FILENAME), 6);
-  const liveV1 = v1.filter((row) => row.id !== prior.id);
-  assert.ok(liveV1.length >= 5);
-  for (const row of liveV1) {
-    assert.equal(isHistoricalV1PaidSuccess(row, { currentValidatorVerdict: "validated" }), true);
+  const allPaid = await waitForRows(path.join(dataDir, PAID_EVIDENCE_FILENAME), 6);
+  const liveV2 = allPaid.filter((row) => row.id !== prior.id);
+  assert.equal(liveV2.length, 5);
+  assert.equal(isHistoricalV1PaidSuccess(allPaid[0], { currentValidatorVerdict: "validated" }), true);
+  assert.equal(decodePaidSuccessEvidence(allPaid[0]).userAgentState, null);
+  const persisted = await readFile(path.join(dataDir, PAID_EVIDENCE_FILENAME), "utf8");
+  assert.equal(persisted.split("\n")[0], JSON.stringify(prior));
+  assert.doesNotMatch(persisted, /fixture-private|127\.1|99\.42/);
+  for (const row of liveV2) {
+    assert.equal(row.v, 2);
+    assert.deepEqual(decodePaidSuccessEvidence(row), row);
     assert.equal(row.validatorVerdict, "not_checked");
     assert.equal(row.validatorAuthority, "none");
     assert.equal(row.validatorSource, "http_runtime_not_checked");
     assert.deepEqual(Object.keys(row).sort(), [
-      "credentialFingerprint", "id", "method", "originClass", "payerClass", "paymentProtocol",
+      "clientFamily", "credentialFingerprint", "declaredRoleRelation", "id", "ingressProof", "method", "originClass", "payerClass", "paymentProtocol",
+      "rangeProof", "rangeProvider", "rangeReceivedAt", "rangeRole", "rangeSource", "refererHost", "refererState",
       "requestDigest", "requestStartedAt", "responseDigest", "responseFinishedAt", "route",
-      "runtimeAttribution", "settlementReference", "source", "v", "validatorAuthority",
+      "runtimeAttribution", "sailVerification", "settlementReference", "signatureAgentHost", "signatureAgentState", "signatureAlgorithm",
+      "signatureProfile", "signatureState", "signatureVerification", "source", "userAgentPrefix", "userAgentState", "v", "validatorAuthority",
       "validatorSource", "validatorVerdict",
     ]);
   }
@@ -307,18 +322,26 @@ test("mounted extract captures HTTP delivery evidence without changing v1 paid-s
 
   const okValidation = validations.find((row) => row.deliveryClass === DELIVERY.FULL_BOUNDED_CAPTURE);
   assert.equal(okValidation.responseDigest, digestResponseBytes(ok.bytes));
-  const liveOk = liveV1.find((row) => row.responseDigest === okValidation.responseDigest);
+  const liveOk = liveV2.find((row) => row.responseDigest === okValidation.responseDigest);
   assert.ok(liveOk);
+  assert.equal(liveOk.userAgentPrefix, "curl");
+  assert.equal(liveOk.refererHost, "github.com");
+  assert.equal(liveOk.signatureState, "parsed_unverified");
+  assert.equal(liveOk.signatureVerification, "unsupported");
+  const liveRefused = liveV2.find((row) => row.responseDigest === digestResponseBytes(refused.bytes));
+  assert.equal(liveRefused.userAgentState, "invalid");
+  assert.equal(liveRefused.refererState, "unsafe");
+  assert.equal(liveRefused.signatureState, "invalid");
   assert.equal(okValidation.paidEvidenceId, liveOk.id);
   assert.equal(joinKey(liveOk), joinKey({ method: "GET", resource: RESOURCES.EXTRACT, responseDigest: okValidation.responseDigest }));
 
   const secondOk = await paidGet(merchant.base, "/extract", "https://ok.example/");
   assert.equal(secondOk.paid.status, 200);
-  const v1After = await waitForRows(path.join(dataDir, PAID_EVIDENCE_FILENAME), liveV1.length + 2);
-  assert.equal(new Set(v1After.map((row) => row.id)).size, v1After.length);
+  const after = await waitForRows(path.join(dataDir, PAID_EVIDENCE_FILENAME), liveV2.length + 2);
+  assert.equal(new Set(after.map((row) => row.id)).size, after.length);
 
   const joined = await openStore(dataDir).join({ currentValidatorVerdict: "validated" });
-  assert.equal(joined.length, v1After.length);
+  assert.equal(joined.length, after.length);
   const historical = joined.find((row) => row.historical?.id === prior.id);
   assert.equal(historical.historical.validatorVerdict, "not_checked");
   assert.equal(historical.validations.length, 0);
@@ -363,6 +386,7 @@ test("mounted extract captures HTTP delivery evidence without changing v1 paid-s
   assert.ok(proved.classes.includes("truncated_partial"));
   assert.ok(proved.classes.includes("source_refusal"));
   const joinedOk = proved.isolated.find((item) => item.id === liveOk.id);
+  assert.equal(joinedOk.paid.refererHost, "github.com");
   assert.equal(joinedOk.disposition, "exact_join");
   assert.equal(joinedOk.responseDigest, digestResponseBytes(ok.bytes));
   assert.equal(joinedOk.deliveryClass, "full_bounded_capture");
