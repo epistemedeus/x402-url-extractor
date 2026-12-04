@@ -5,7 +5,7 @@ import {
   SOLANA_AGENT_REGISTRATION,
 } from "./solana-agent-registration.mjs";
 
-test("builds a stable pre-registration document without inventing an agent ID", () => {
+test("publishes the existing Base registration when the Solana asset is absent", () => {
   const registration = buildSolanaAgentRegistration({
     publicUrl: "https://agents.samedaydesk.com",
     actions: [{ name: "read", route: "/read", paymentProtocols: ["x402", "mpp"] }],
@@ -14,7 +14,10 @@ test("builds a stable pre-registration document without inventing an agent ID", 
   assert.equal(registration.type, "https://eips.ethereum.org/EIPS/eip-8004#registration-v1");
   assert.equal(registration.active, true);
   assert.equal(registration.x402Support, true);
-  assert.equal(registration.registrations, undefined);
+  assert.deepEqual(registration.registrations, [{
+    agentId: 60634,
+    agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432",
+  }]);
   assert.deepEqual(
     registration.services.map(({ name }) => name),
     ["MCP", "A2A", "OpenAPI", "SKILL", "x402", "MPP", "ServiceDeployment", "ServiceDeploymentKey", "x402-solana", "MPP-solana", "paid-action:read", "agentWallet"],
@@ -30,7 +33,7 @@ test("builds a stable pre-registration document without inventing an agent ID", 
   );
 });
 
-test("binds the final asset to the exact mainnet registry", () => {
+test("keeps the configured Solana asset alongside the Base registration", () => {
   const asset = "9xQeWvG816bUx9EPfEZrjB7XbVjMLHcnmvheqnzzUNNu";
   const registration = buildSolanaAgentRegistration({
     publicUrl: "https://agents.samedaydesk.com",
@@ -42,7 +45,17 @@ test("binds the final asset to the exact mainnet registry", () => {
       agentId: asset,
       agentRegistry: `solana:${SOLANA_AGENT_REGISTRATION.chainId}:${SOLANA_AGENT_REGISTRATION.registry}`,
     },
+    { agentId: 60634, agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432" },
   ]);
+});
+
+test("does not assign the Base registration to another origin", () => {
+  for (const publicUrl of ["https://solana.samedaydesk.com", "https://agents.samedaydesk.com.example"]) {
+    assert.equal(buildSolanaAgentRegistration({ publicUrl }).registrations, undefined);
+  }
+  assert.equal(buildSolanaAgentRegistration({
+    publicUrl: "https://agents.samedaydesk.com/",
+  }).registrations[0].agentId, 60634);
 });
 
 test("appends canonical paid actions without replacing protocol entry points", () => {

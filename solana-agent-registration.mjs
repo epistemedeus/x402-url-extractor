@@ -1,6 +1,11 @@
 const SOLANA_MAINNET_CHAIN_ID = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const SOLANA_8004_REGISTRY = "8oo4dC4JvBLwy5tGgiH3WwK4B9PWxL9Z4XjA2jzkQMbQ";
 const SOLANA_MERCHANT_WALLET = "DSG8V4tkhPQH9tWibYKzWePHYEgfocJXMWBfDxGDtaED";
+const BASE_PAID_ORIGIN = "https://agents.samedaydesk.com";
+const BASE_AGENT_REGISTRATION = {
+  agentId: 60634,
+  agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432",
+};
 const SOLANA_PAID_ORIGIN = "https://solana.samedaydesk.com";
 const SERVICE_DEPLOYMENT_PATH = "/.well-known/agent-payment-policy-service-deployment.json";
 const SERVICE_DEPLOYMENT_KEY_PATH = "/.well-known/agent-payment-policy-service-deployment.pem";
@@ -34,6 +39,15 @@ export function buildSolanaAgentRegistration({ publicUrl, agentAsset, actions = 
     throw new Error("paid action routes must be unique");
   }
 
+  const registrations = [];
+  if (agentAsset) {
+    registrations.push({
+      agentId: agentAsset,
+      agentRegistry: `solana:${SOLANA_MAINNET_CHAIN_ID}:${SOLANA_8004_REGISTRY}`,
+    });
+  }
+  if (origin === BASE_PAID_ORIGIN) registrations.push({ ...BASE_AGENT_REGISTRATION });
+
   const mppAvailable = actions.some((action) => action.paymentProtocols?.includes("mpp"));
   return {
     type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
@@ -56,16 +70,7 @@ export function buildSolanaAgentRegistration({ publicUrl, agentAsset, actions = 
         endpoint: `solana:${SOLANA_MAINNET_CHAIN_ID}:${SOLANA_MERCHANT_WALLET}`,
       },
     ],
-    ...(agentAsset
-      ? {
-          registrations: [
-            {
-              agentId: agentAsset,
-              agentRegistry: `solana:${SOLANA_MAINNET_CHAIN_ID}:${SOLANA_8004_REGISTRY}`,
-            },
-          ],
-        }
-      : {}),
+    ...(registrations.length ? { registrations } : {}),
     active: true,
     x402Support: true,
   };
