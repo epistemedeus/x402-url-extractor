@@ -427,10 +427,55 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
   assert.equal(catalog.actions.filter((action) => action.route === SELLER_INTEGRITY_ROUTE).length, 1);
 
   const client = new Client({ name: "surface-parity", version: "0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  const qa = { "X-Pilot-QA": "1" };
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: qa } }));
   let mcpToolNames;
   let mcpTools;
   try {
+    const cards = [
+      ["/.well-known/mcp.json", "application/json"],
+      ["/.well-known/mcp/server-card.json", "application/mcp-server-card+json"],
+    ];
+    for (const [route, media] of cards) {
+      const headers = { ...qa, accept: media, origin: "https://example.com", host: "untrusted.example" };
+      const get = await fetch(base + route, { headers });
+      const bytes = await get.text();
+      const document = JSON.parse(bytes);
+      assert.equal(get.status, 200);
+      assert.equal(get.headers.get("content-type")?.split(";")[0], media);
+      assert.equal(get.headers.get("access-control-allow-origin"), "*");
+      assert.equal(get.headers.get("access-control-expose-headers"), "ETag");
+      assert.equal(get.headers.get("cache-control"), "public, max-age=3600");
+      assert.equal(get.headers.get("payment-required"), null);
+      assert.equal(document.remotes[0].type, "streamable-http");
+      assert.equal(document.remotes[0].url, "https://agents.samedaydesk.com/mcp");
+      assert.equal(document.version, client.getServerVersion().version);
+      if (media !== "application/json") {
+        assert.equal(document.name, "io.github.epistemedeus/" + client.getServerVersion().name);
+        assert.deepEqual(document._meta["com.samedaydesk/runtime-server-info"], client.getServerVersion());
+        assert.ok(document.remotes[0].supportedProtocolVersions.includes("2025-11-25"));
+        assert.ok(document.remotes[0].supportedProtocolVersions.includes("2026-07-28"));
+      }
+      const head = await fetch(base + route, { method: "HEAD", headers });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), "");
+      assert.equal(head.headers.get("etag"), get.headers.get("etag"));
+      const cached = await receiveHttp1Response(base + route, { headers: { ...headers, "If-None-Match": get.headers.get("etag") } });
+      assert.equal(cached.status, 304);
+      const options = await fetch(base + route, { method: "OPTIONS", headers: { ...headers, "Access-Control-Request-Method": "GET" } });
+      assert.equal(options.status, 204);
+      assert.match(options.headers.get("access-control-allow-headers"), /If-None-Match/i);
+      for (const [suffix, init, expected, error] of [
+        ["?invalid=1", { headers }, 400, "invalid_query"],
+        ["", { headers: { ...headers, "content-type": "application/json" }, method: "POST", body: "{" }, 405, "method_not_allowed"],
+      ]) {
+        const refused = await fetch(base + route + suffix, init);
+        assert.equal(refused.status, expected);
+        if (expected === 405) assert.equal(refused.headers.get("allow"), "GET, HEAD, OPTIONS");
+        assert.deepEqual(await refused.json(), { error, charged: false });
+      }
+      assert.equal(await (await fetch(base + route, { headers })).text(), bytes);
+    }
     mcpTools = (await client.listTools()).tools;
     mcpToolNames = mcpTools.map((tool) => tool.name);
   } finally {
