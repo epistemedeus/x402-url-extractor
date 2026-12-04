@@ -370,6 +370,7 @@ import {
 import { z } from "zod";
 import { merchantInteger } from "./merchant-zod4-values.mjs";
 import { SERVICE_VERSION } from "./service-version.mjs";
+import { GATEWAY_MCP_SERVER_INFO, mountGatewayMcpCards } from "./mcp-server-card.mjs";
 import { loadServiceDeploymentPublication } from "./service-deployment-publication.mjs";
 import { SERVICE_DEPLOYMENT_ROUTES } from "./service-deployment-routes.mjs";
 import { validateOpenApiOperationIds } from "./openapi-operation-contract.mjs";
@@ -599,6 +600,7 @@ if (!VIBES_CODED_ENABLED) {
   });
 }
 let browserPaidMethods;
+mountGatewayMcpCards(app);
 app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
 app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
@@ -4915,7 +4917,7 @@ import("./mcp-server.mjs")
       facilitatorClient,
       network: NETWORK,
       payTo: PAY_TO,
-      serverInfo: { name: "x402-data-gateway", version: SERVICE_VERSION },
+      serverInfo: GATEWAY_MCP_SERVER_INFO,
       createFreePageChangeObserver: isPageChangeHttpEnabled() ? () => commerceTelemetry.freePageChangeObserver("mcp") : null,
       observeFunnel: commerceTelemetry.mcpFunnelObserver,
       typedTelemetry: {
