@@ -1109,6 +1109,14 @@ async function prepareMerchantMcp({
     prepared.push({
       name: t.name,
       title: t.title,
+      // Payment settlement can irreversibly change balances on a public network,
+      // even when the handler only fetches or computes a result.
+      annotations: {
+        ...(t.title ? { title: t.title } : {}),
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: true,
+      },
       description: advertisedToolDescription(t),
       inputSchema: t.inputSchema,
       outputSchema: t.outputSchema,
@@ -1140,8 +1148,11 @@ async function prepareMerchantMcp({
     if (catalogByName.has(MCP_RECOVERY_TOOL)) throw new Error("native_recovery_tool_collision");
     const nativeTools = new Set(paidTools.filter(tool => !tool.paidHttp).map(tool => tool.name));
     catalogByName.set(MCP_RECOVERY_TOOL, { tool: MCP_RECOVERY_TOOL, free: true, binding: null });
+    const title = "Recover Paid Result";
     prepared.push({
-      name: MCP_RECOVERY_TOOL, free: true,
+      name: MCP_RECOVERY_TOOL, free: true, title,
+      // The journal can persist an already completed result during recovery.
+      annotations: { title, readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: "Read the stored outcome of an earlier native paid call using its original input and credential. This call cannot execute or pay.",
       inputSchema: { name: z.string(), arguments: z.record(z.string(), z.any()) },
       paymentMeta: { samedaydesk: { charged: false, paymentRequired: false } },

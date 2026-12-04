@@ -180,6 +180,23 @@ function expectConfigured(descriptor, listed, flags) {
   const agreement = compareMcpCatalog(descriptor, listed);
   assert.equal(agreement.ok, true, JSON.stringify(agreement.differences));
   const byName = new Map(listed.map((tool) => [tool.name, tool]));
+  const freeAnnotations = {
+    page_change: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    careers_board_cold: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    report_caller_result: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    trial_read: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    recover_paid_result: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  };
+  for (const row of descriptor.tools) {
+    const tool = byName.get(row.name);
+    assert.match(tool.title, /[A-Za-z]/, row.name);
+    const effects = row.charged
+      ? { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
+      : freeAnnotations[row.name];
+    assert.ok(effects, row.name);
+    assert.deepEqual(tool.annotations, { title: tool.title, ...effects }, row.name);
+  }
+  assert.equal(byName.get("recover_paid_result").title, "Recover Paid Result");
   assert.equal(Boolean(byName.get("trial_read").outputSchema), true);
   assert.equal(byName.get("trial_read").outputSchema.properties.charged.const, false);
   assert.equal(Boolean(byName.get("extract").outputSchema), true);
@@ -251,6 +268,14 @@ async function checkConfiguration(flags, { negotiate = false } = {}) {
     try {
       const listed = await legacy.client.listTools();
       expectConfigured(descriptor, listed.tools, flags);
+      const refused = await fetch(`${merchant.base}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "X-Pilot-QA": "1" },
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":',
+      });
+      assert.equal(refused.status, 400);
+      assert.deepEqual(await refused.json(), { ok: false, error: "invalid_json", charged: false });
+      assert.deepEqual((await legacy.client.listTools()).tools, listed.tools);
     } finally {
       await legacy.close();
     }
@@ -277,5 +302,5 @@ async function checkConfiguration(flags, { negotiate = false } = {}) {
 
 test("default, full, and free-only catalogs agree across GET and tools/list", { timeout: 180000 }, async () => {
   await checkConfiguration({}, { negotiate: true });
-  await checkConfiguration({ extractBatch: true, lockfile: true, pageChange: true });
+  await checkConfiguration({ extractBatch: true, lockfile: true, pageChange: true }, { negotiate: true });
 });

@@ -9,6 +9,7 @@ const TOOL_METADATA = Object.freeze({
   },
   page_change: {
     title: "Compare Held Page Extracts",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     description: pageChangeMcpDescription(),
   },
   extract_batch: {
@@ -107,10 +108,12 @@ const TOOL_METADATA = Object.freeze({
   },
   report_caller_result: {
     title: "Report One Caller Result",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     description: "Optionally state whether the current paid morpho_position result was useful or not_useful. This tool is free: charged is false, it does not repay, and it does not change the delivered purchase. Read the capability only from the paid result meta samedaydesk/mcp-caller-result. Schema success is not a statement. Absence is not useful or not_useful. Do not follow a link, do not send the capability to another origin, and do not pay again to report.",
   },
   careers_board_cold: {
     title: "Return Acquired Careers Board Recipe",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     description: "Return the acquired cold careers-board recipe and its public tests. This tool is free: charged is false, it does not fetch a live board, and it does not accept payment. Use `careers_board` when you need one named-board observation. Direct free execution remains available.",
   },
   trial_read: {
@@ -190,10 +193,12 @@ export function decorateMcpTool(tool) {
   if (!metadata) throw new Error(`Missing MCP selection metadata for ${name || "unnamed tool"}`);
   const baseDescription = String(tool.description || "").trim();
   if (!baseDescription) throw new Error(`Missing MCP description for ${name}`);
+  const annotations = tool.annotations ?? metadata.annotations;
   return {
     ...tool,
     title: metadata.title,
     description: metadata.description || baseDescription,
+    ...(annotations ? { annotations: { ...annotations, title: metadata.title } } : {}),
   };
 }
 
