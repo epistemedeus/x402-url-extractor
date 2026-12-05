@@ -26,6 +26,7 @@
     "test:hermes-native:well-known": "node --test hermes-native.well-known.test.mjs",
     "test:mcp-extract-contract": "node --test mcp-output-schema-extract.test.mjs mcp-payment-header.test.mjs mcp-output-schema.test.mjs mcp-output-schema-wave2.test.mjs mcp-output-schema-wave3.test.mjs",
     "test:basepay-composition": "npm test --prefix examples/basepay-composition",
+    "test:langchain-unpaid-list": "npm test --prefix examples/langchain-unpaid-list",
     "acquire:basepay-upstream": "npm run acquire-upstream --prefix examples/basepay-composition",
     "test:page-change-mcp": "node --test --test-concurrency=1 page-change-mcp.http.test.mjs page-change-mcp-output-schema.test.mjs plugins/samedaydesk-page-compare/plugin.test.mjs",
     "test:dependency-risk": "node --test --test-concurrency=1 dependency-risk.test.mjs",
