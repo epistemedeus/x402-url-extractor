@@ -27,8 +27,51 @@ const logs = [];
 let serial = 0;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const EXTRACT_TX = "0x0b1381924e46a1f30cf7966930813db50eebd340b2ac66681bee3a4e309dd090";
-const EXTRACT_TARGET = "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com";
+const ORIGINAL_PAID = {
+  at: "2026-12-11T15:56:33.669Z",
+  deployment: "008468c8-3ff3-437c-b95d-6fb18e71fa5f",
+  source: "9a8d817f1176d484233b77d03cd8e89362957b1f",
+  target: "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com",
+  amountAtomic: "5000",
+  state: "paid_response_received",
+  signedReceiptVerified: true,
+  receiptTransactionBound: true,
+  chainTransferVerified: false,
+  usefulDeliveryVerified: false,
+  httpStatus: 200,
+  bodySha256: "ac8b8f5775d9d009006a9c2ec45f7dbbd7fcb280386fb3fd29e871b29859dfc0",
+  bodyBytes: 7962,
+  transaction: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+};
+const ORIGINAL_CHAIN = {
+  at: "2026-12-11T15:58:20.503Z",
+  transaction: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  amountAtomic: "5000",
+  payer: "0x1111111111111111111111111111111111111111",
+  payee: "0x8904df3de6dfee6a7c8cc38619d2f17806213cee",
+  asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  network: "eip155:8453",
+  chainTransferVerified: true,
+  uniqueMatchingTransfers: 1,
+  originalSendNonceSaved: false,
+  nonceComparison: "not claimed; original wrapper did not persist nonce",
+  block: "69071090",
+  finalizedBlock: "69067286",
+  finalized: false,
+  usefulDeliveryVerified: true,
+  requestedUrl: "https://samedaydesk.com/",
+  resultUrl: "https://samedaydesk.com/",
+  resultTextBytes: 1209,
+  internalQa: true,
+  outsideDemand: false,
+  additionalSignedTransports: 0,
+  indexing: "not yet received; do not pay again",
+};
+const ORIGINAL_FINAL = {
+  ...ORIGINAL_CHAIN,
+  finalizedBlock: "69153722",
+  finalized: true,
+};
 const ROW_AMOUNTS = {
   "opportunity-preflight": "50000",
   "agent-discoverability-audit": "50000",
@@ -64,13 +107,11 @@ export const pins = {
   receiptSigner: "0x299418332bC95c6Cd0122f63A271a04365314902",
 };
 const historical = ${JSON.stringify(join)};
-const finality = [{ id: "extract", transaction: ${JSON.stringify(EXTRACT_TX)}, finalized: true }];
 export function commitments() {
   trace("commitments");
-  if (process.env.SCENARIO === "unresolved") return { unresolved: [{ id: "other-signed-attempt" }], knownNoSettlement: [], qualifiedOriginalSuccessors: [] };
-  if (process.env.SCENARIO === "nofinality") return { unresolved: [], knownNoSettlement: [historical], qualifiedOriginalSuccessors: [] };
-  if (process.env.SCENARIO === "nojoin") return { unresolved: [], knownNoSettlement: [], qualifiedOriginalSuccessors: finality };
-  return { unresolved: [], knownNoSettlement: [historical], qualifiedOriginalSuccessors: finality, liveCommitmentAtomic: "0" };
+  if (process.env.SCENARIO === "unresolved") return { unresolved: [{ id: "other-signed-attempt" }], knownNoSettlement: [] };
+  if (process.env.SCENARIO === "nojoin") return { unresolved: [], knownNoSettlement: [] };
+  return { unresolved: [], knownNoSettlement: [historical], liveCommitmentAtomic: "0" };
 }
 export function codeState(expected) {
   trace("code-state");
@@ -252,38 +293,13 @@ function settledRecord(row, index) {
 }
 
 function writeExtractPair(parent, overrides = {}) {
-  const paid = {
-    id: "extract",
-    target: EXTRACT_TARGET,
-    amountAtomic: "5000",
-    signedTransports: 1,
-    additionalSignedTransports: 0,
-    result: { state: "paid_response_received", transaction: EXTRACT_TX },
-    ...overrides.paid,
-  };
-  const chain = {
-    id: "extract",
-    target: EXTRACT_TARGET,
-    amountAtomic: "5000",
-    transaction: EXTRACT_TX,
-    asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-    payer: "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b",
-    payee: "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
-    state: "paid_response_received",
-    signedReceiptVerified: true,
-    receiptTransactionBound: true,
-    chainTransferVerified: true,
-    matchingTransfers: 1,
-    additionalSignedTransports: 0,
-    finalized: false,
-    ...overrides.chain,
-  };
+  const paid = { ...ORIGINAL_PAID, ...overrides.paid };
+  const chain = { ...ORIGINAL_CHAIN, ...overrides.chain };
+  const finalReceipt = { ...ORIGINAL_FINAL, ...overrides.final };
   if (!overrides.omitPaid) writeFileSync(path.join(parent, "EXTRACT-PAID-R1-ORIGINAL.json"), JSON.stringify(paid));
-  if (!overrides.omitChain) {
-    const folder = path.join(parent, "extract-20261211t1557-r1");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(path.join(folder, "CHAIN-AND-DELIVERY-RECEIVED.json"), JSON.stringify(chain));
-  }
+  if (!overrides.omitChain || !overrides.omitFinal) mkdirSync(path.join(parent, "extract-20261211t1557-r1"), { recursive: true });
+  if (!overrides.omitChain) writeFileSync(path.join(parent, "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json"), JSON.stringify(chain));
+  if (!overrides.omitFinal) writeFileSync(path.join(parent, "extract-20261211t1557-r1", "FINAL-CHAIN-RECEIVED.json"), JSON.stringify(finalReceipt));
 }
 
 function seedAuthoritative(dir, layout = "pair") {
@@ -298,11 +314,16 @@ function seedAuthoritative(dir, layout = "pair") {
   copyFileSync(path.join(originals, "SIGNED-TRANSPORT-ADMISSION.json"), path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"));
   const parent = path.dirname(dir);
   if (layout === "pair" || layout === "duplicate") writeExtractPair(parent);
-  if (layout === "mismatch") writeExtractPair(parent, { chain: { transaction: `0x${"ab".repeat(32)}` } });
-  if (layout === "transfers") writeExtractPair(parent, { chain: { matchingTransfers: 2 } });
+  if (layout === "cross-tx") writeExtractPair(parent, { final: { transaction: `0x${"bb".repeat(32)}` } });
+  if (layout === "cross-payer") writeExtractPair(parent, { final: { payer: `0x${"2".repeat(40)}` } });
+  if (layout === "cross-block") writeExtractPair(parent, { final: { block: "1" } });
+  if (layout === "transfers") writeExtractPair(parent, { chain: { uniqueMatchingTransfers: 2 }, final: { uniqueMatchingTransfers: 2 } });
   if (layout === "finalized") writeExtractPair(parent, { chain: { finalized: true } });
-  if (layout === "paid-only") writeExtractPair(parent, { omitChain: true });
-  if (layout === "chain-only") writeExtractPair(parent, { omitPaid: true });
+  if (layout === "paid-only") writeExtractPair(parent, { omitChain: true, omitFinal: true });
+  if (layout === "chain-only") writeExtractPair(parent, { omitPaid: true, omitFinal: true });
+  if (layout === "no-final") writeExtractPair(parent, { omitFinal: true });
+  if (layout === "unfinal") writeExtractPair(parent, { final: { finalized: false, finalizedBlock: "69067286" } });
+  if (layout === "early-final") writeExtractPair(parent, { final: { finalizedBlock: "69067286" } });
   if (layout === "synthetic" || layout === "duplicate") seedPaid(dir, "extract", settledRecord(ALREADY_PAID[0], 0));
 }
 
@@ -659,24 +680,61 @@ test("the two receipt layouts join extract once and reject fixture failures", ()
   assert.equal(body.alreadyPaidAtomic, "575000");
   assert.equal(body.remainingPaidAtomic, "0");
   assert.equal(body.roundMaximumAtomic, "680000");
-  const chainPath = path.join(joined.round, "..", "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json");
-  const chain = JSON.parse(readFileSync(chainPath, "utf8"));
+  const parent = path.dirname(joined.round);
+  const paid = JSON.parse(readFileSync(path.join(parent, "EXTRACT-PAID-R1-ORIGINAL.json"), "utf8"));
+  const chainPath = path.join(parent, "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json");
+  const chainBefore = readFileSync(chainPath);
+  const chain = JSON.parse(chainBefore.toString("utf8"));
+  assert.equal(paid.id, undefined);
+  assert.equal(paid.result, undefined);
+  assert.equal(paid.transaction, ORIGINAL_PAID.transaction);
+  assert.equal(paid.state, "paid_response_received");
+  assert.equal(paid.signedReceiptVerified, true);
+  assert.equal(paid.receiptTransactionBound, true);
+  assert.equal(chain.id, undefined);
+  assert.equal(chain.target, undefined);
+  assert.equal(chain.uniqueMatchingTransfers, 1);
+  assert.equal(chain.requestedUrl, "https://samedaydesk.com/");
   assert.equal(chain.finalized, false);
   assert.equal(existsSync(path.join(joined.round, "extract", "PAID-ORIGINAL.json")), false);
   const synthetic = run(["preflight", "opportunity-preflight"], { label: "FAILURE synthetic sixth subdirectory", layout: "synthetic" });
   assert.equal(code(synthetic), "already_paid_join");
   const five = run(["preflight", "opportunity-preflight"], { label: "FAILURE five settled rows", layout: "five" });
   assert.equal(code(five), "already_paid_join");
-  for (const [layout, expected] of [["paid-only", "extract_proof_missing"], ["chain-only", "extract_proof_missing"], ["mismatch", "extract_id_mismatch"], ["transfers", "duplicate_transfer"], ["duplicate", "duplicate_transfer"], ["finalized", "extract_snapshot_finality"]]) {
+  for (const [layout, expected] of [["paid-only", "extract_proof_missing"], ["chain-only", "extract_proof_missing"], ["no-final", "extract_finality_missing"], ["unfinal", "extract_finality_missing"], ["early-final", "extract_finality_missing"], ["cross-tx", "extract_cross_link"], ["cross-payer", "extract_cross_link"], ["cross-block", "extract_cross_link"], ["transfers", "duplicate_transfer"], ["duplicate", "duplicate_transfer"], ["finalized", "extract_snapshot_finality"]]) {
     const result = run(["preflight", "careers-board-liveramp"], { label: `FAILURE extract ${layout}`, layout });
     assert.equal(result.status, 1, layout);
     assert.equal(code(result), expected, result.stderr);
     assert.equal(result.trace.includes("provider-deployment"), false);
+    assert.equal(result.trace.includes("canary-preflight"), false);
   }
-  const cold = run(["preflight", "opportunity-preflight"], { label: "FAILURE extract finality", scenario: "nofinality" });
-  assert.equal(code(cold), "extract_not_final");
-  const preserved = JSON.parse(readFileSync(chainPath, "utf8"));
-  assert.equal(preserved.finalized, false);
+  assert.equal(readFileSync(chainPath).equals(chainBefore), true);
+});
+
+test("missing and cross-linked finality refuse, then the original shapes recover", () => {
+  const missing = run(["preflight", "opportunity-preflight"], { label: "FAILURE missing finality receipt", layout: "no-final" });
+  assert.equal(code(missing), "extract_finality_missing");
+  assert.equal(missing.trace.includes("commitments"), true);
+  assert.equal(missing.trace.includes("canary-preflight"), false);
+  const parent = path.dirname(missing.round);
+  const chainPath = path.join(parent, "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json");
+  const snapshot = readFileSync(chainPath);
+  writeFileSync(path.join(parent, "extract-20261211t1557-r1", "FINAL-CHAIN-RECEIVED.json"), JSON.stringify(ORIGINAL_FINAL));
+  const recovered = run(["preflight", "opportunity-preflight"], { label: "RECOVERY after finality receipt", round: missing.round });
+  assert.equal(recovered.status, 0, recovered.stderr);
+  const body = JSON.parse(recovered.stdout);
+  assert.equal(body.alreadyPaidAtomic, "575000");
+  assert.equal(body.remainingPaidAtomic, "0");
+  assert.equal(body.roundMaximumAtomic, "680000");
+  assert.equal(readFileSync(chainPath).equals(snapshot), true);
+  assert.equal(JSON.parse(snapshot.toString("utf8")).finalized, false);
+  const crossed = run(["preflight", "agent-discoverability-audit"], { label: "FAILURE cross-linked finality", layout: "cross-tx" });
+  assert.equal(code(crossed), "extract_cross_link");
+  writeFileSync(path.join(path.dirname(crossed.round), "extract-20261211t1557-r1", "FINAL-CHAIN-RECEIVED.json"), JSON.stringify(ORIGINAL_FINAL));
+  const again = run(["preflight", "agent-discoverability-audit"], { label: "RECOVERY after cross-link", round: crossed.round });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(JSON.parse(again.stdout).alreadyPaidAtomic, "575000");
+  assert.equal(JSON.parse(again.stdout).roundMaximumAtomic, "680000");
 });
 
 test("the shipped provider stubs command and quote boundaries", () => {

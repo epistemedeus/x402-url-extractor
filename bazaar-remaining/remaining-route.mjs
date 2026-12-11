@@ -179,30 +179,46 @@ const EXTRACT_TARGET = "https://agents.samedaydesk.com/extract?url=https%3A%2F%2
 
 function extractLayout(roundDirectory) {
   const parent = path.dirname(roundDirectory);
+  const folder = path.join(parent, "extract-20261211t1557-r1");
   return {
     paidPath: path.join(parent, "EXTRACT-PAID-R1-ORIGINAL.json"),
-    chainPath: path.join(parent, "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json"),
+    chainPath: path.join(folder, "CHAIN-AND-DELIVERY-RECEIVED.json"),
+    finalPath: path.join(folder, "FINAL-CHAIN-RECEIVED.json"),
   };
 }
 
-function currentExtractFinality(commitments, transaction) {
-  return (commitments?.qualifiedOriginalSuccessors || []).find((row) => row?.id === "extract" && row.finalized === true && lower(row.transaction) === lower(transaction)) || null;
+function sameText(left, right) {
+  return lower(left) === lower(right) && String(left ?? "") !== "";
 }
 
-function normalizeExtract(paid, chain, round, commitments) {
-  const transaction = paid?.result?.transaction;
-  check(paid?.id === "extract" && chain?.id === "extract", "extract_id_mismatch");
-  check(paid?.target === EXTRACT_TARGET && chain?.target === EXTRACT_TARGET, "extract_id_mismatch");
-  check(String(paid?.amountAtomic) === "5000" && String(chain?.amountAtomic) === "5000", "extract_id_mismatch");
-  check(paid?.result?.state === "paid_response_received" && chain?.state === "paid_response_received", "extract_proof_missing");
-  check(typeof transaction === "string" && chain?.transaction === transaction && /^0x[0-9a-f]{64}$/i.test(transaction), "extract_id_mismatch");
-  check(lower(chain.asset) === lower(ASSET), "extract_proof_missing");
-  check(lower(chain.payer) === lower(round?.pins?.payer) && lower(chain.payee) === lower(round?.pins?.recipient), "extract_proof_missing");
-  check(chain.signedReceiptVerified === true && chain.receiptTransactionBound === true && chain.chainTransferVerified === true, "extract_proof_missing");
-  check(paid.signedTransports === 1 && paid.additionalSignedTransports === 0 && chain.additionalSignedTransports === 0, "extract_proof_missing");
-  check(chain.matchingTransfers === 1, chain.matchingTransfers > 1 ? "duplicate_transfer" : "extract_proof_missing");
-  check(chain.finalized === false, "extract_snapshot_finality");
-  check(currentExtractFinality(commitments, transaction), "extract_not_final");
+function normalizeExtract(paid, chain, finalReceipt) {
+  const transaction = paid?.transaction;
+  check(paid?.target === EXTRACT_TARGET && paid?.state === "paid_response_received", "extract_proof_missing");
+  check(paid?.signedReceiptVerified === true && paid?.receiptTransactionBound === true, "extract_proof_missing");
+  check(String(paid?.amountAtomic) === "5000" && typeof transaction === "string" && /^0x[0-9a-f]{64}$/i.test(transaction), "extract_proof_missing");
+  check(chain?.finalized === false, "extract_snapshot_finality");
+  check(chain?.chainTransferVerified === true && chain?.additionalSignedTransports === 0, "extract_proof_missing");
+  check(typeof chain?.requestedUrl === "string" && chain.requestedUrl.length > 0, "extract_proof_missing");
+  check(chain?.uniqueMatchingTransfers === 1, chain?.uniqueMatchingTransfers > 1 ? "duplicate_transfer" : "extract_proof_missing");
+  check(finalReceipt, "extract_finality_missing");
+  check(finalReceipt.finalized === true && finalReceipt.chainTransferVerified === true && finalReceipt.additionalSignedTransports === 0, "extract_finality_missing");
+  check(finalReceipt.uniqueMatchingTransfers === 1, finalReceipt.uniqueMatchingTransfers > 1 ? "duplicate_transfer" : "extract_finality_missing");
+  for (const field of ["transaction", "amountAtomic", "payer", "payee", "asset", "network", "block"]) {
+    check(sameText(chain[field], finalReceipt[field]), "extract_cross_link");
+  }
+  check(sameText(chain.requestedUrl, finalReceipt.requestedUrl), "extract_cross_link");
+  check(sameText(chain.transaction, transaction) && String(chain.amountAtomic) === "5000", "extract_cross_link");
+  check(sameText(chain.payee, PAY_TO) && sameText(chain.asset, ASSET) && chain.network === "eip155:8453", "extract_cross_link");
+  check(/^0x[0-9a-f]{40}$/i.test(chain.payer), "extract_cross_link");
+  let block = 0n;
+  let finalizedBlock = 0n;
+  try {
+    block = BigInt(finalReceipt.block);
+    finalizedBlock = BigInt(finalReceipt.finalizedBlock);
+  } catch {
+    check(false, "extract_finality_missing");
+  }
+  check(finalizedBlock >= block, "extract_finality_missing");
   return {
     id: "extract",
     target: EXTRACT_TARGET,
@@ -213,7 +229,7 @@ function normalizeExtract(paid, chain, round, commitments) {
   };
 }
 
-function loadReceipts(dir, round, commitments) {
+function loadReceipts(dir) {
   const receipts = [];
   let syntheticExtract = false;
   if (existsSync(dir)) {
@@ -229,7 +245,7 @@ function loadReceipts(dir, round, commitments) {
       receipts.push(record);
     }
   }
-  const { paidPath, chainPath } = extractLayout(dir);
+  const { paidPath, chainPath, finalPath } = extractLayout(dir);
   const paidExists = existsSync(paidPath);
   const chainExists = existsSync(chainPath);
   if (!paidExists && !chainExists) return receipts;
@@ -238,7 +254,9 @@ function loadReceipts(dir, round, commitments) {
   const snapshot = readFileSync(chainPath);
   const paid = JSON.parse(readFileSync(paidPath, "utf8"));
   const chain = JSON.parse(snapshot.toString("utf8"));
-  const normalized = normalizeExtract(paid, chain, round, commitments);
+  check(existsSync(finalPath), "extract_finality_missing");
+  const finalReceipt = JSON.parse(readFileSync(finalPath, "utf8"));
+  const normalized = normalizeExtract(paid, chain, finalReceipt);
   check(!receipts.some((record) => lower(record?.result?.transaction) === lower(normalized.result.transaction)), "duplicate_transfer");
   receipts.push(normalized);
   check(readFileSync(chainPath).equals(snapshot) && chain.finalized === false, "extract_snapshot_finality");
@@ -327,7 +345,7 @@ export async function main(argv = process.argv.slice(2)) {
   const round = await loadRound();
   const commitments = round.commitments();
   check((commitments.unresolved || []).length === 0, "unresolved_owner_attempt_receive_before_any_new_send");
-  const counted = countReceipts(loadReceipts(roundDir(), round, commitments), commitments.knownNoSettlement);
+  const counted = countReceipts(loadReceipts(roundDir()), commitments.knownNoSettlement);
   check(counted.alreadyPaid === ALREADY_PAID_ATOMIC && counted.settledIds === ALREADY_PAID.length, "already_paid_join");
   const openPaid = counted.remainingPaid + counted.extraPaid;
   check(openPaid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");
