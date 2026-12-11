@@ -4,6 +4,7 @@ import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
 import { ENRICH_QUOTE_DESCRIPTION, READ_HEADER_DESCRIPTION } from "./bazaar-buyer-copy.mjs";
 import { getDiscoveryHeaderProfile, getDiscoveryHeaderProfileForInput } from "./discovery-contract.mjs";
+import { CIRCLE_GATEWAY_PATH } from "./circle-gateway-route.mjs";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
@@ -494,10 +495,10 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
     const sendFittingQuote = () => {
-      // Circle Gateway writes a 402 body with no Bazaar extension. The header
-      // already carries it. Copy that extension into the body when the quote
-      // fits as sent. Bodies that already include it stay unchanged.
-      if (!bazaar) return send.apply(this, arguments);
+      // Circle Gateway's unpaid 402 body is {}. Its header already carries
+      // Bazaar. Copy that extension into the body when the quote fits.
+      // Every other fitting quote keeps the body its handler wrote.
+      if (!bazaar || path !== CIRCLE_GATEWAY_PATH) return send.apply(this, arguments);
       const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
       return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
     };
