@@ -27,8 +27,8 @@ const MARKETS_QUERY = `
     ) {
       items {
         marketId listed creationBlockNumber creationTimestamp lltv
-        loanAsset { address symbol decimals price { usd timestamp } }
-        collateralAsset { address symbol decimals price { usd timestamp } }
+        loanAsset { address symbol decimals price { usd } }
+        collateralAsset { address symbol decimals price { usd } }
         state { timestamp borrowAssetsUsd supplyAssetsUsd liquidityAssetsUsd utilization }
         preLiquidations {
           items { address preLltv preLCF1 preLCF2 preLIF1 preLIF2 preLiquidationOracle }
@@ -94,11 +94,11 @@ function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function fetchJson(url, init = {}, attempts = 3) {
+async function fetchJson(url, init = {}, attempts = 3, fetchImpl = fetch) {
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const response = await fetch(url, {
+      const response = await fetchImpl(url, {
         ...init,
         headers: {
           "user-agent": "SameDayDesk-PreLiquidation-Census/1.0 (contact@samedaydesk.com)",
@@ -117,12 +117,12 @@ async function fetchJson(url, init = {}, attempts = 3) {
   throw lastError;
 }
 
-async function graphql(query, variables) {
+async function graphql(query, variables, fetchImpl = fetch) {
   const payload = await fetchJson(GRAPHQL_URL, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query, variables }),
-  });
+  }, 3, fetchImpl);
   if (payload.errors?.length) throw new Error(`Morpho GraphQL: ${payload.errors[0]?.message || "unknown error"}`);
   return payload.data;
 }
@@ -141,12 +141,12 @@ async function mapLimit(items, limit, mapper) {
   return output;
 }
 
-async function enumerateMarkets() {
+async function enumerateMarkets(fetchImpl = fetch) {
   const markets = [];
   let skip = 0;
   let total = Infinity;
   while (skip < total) {
-    const data = await graphql(MARKETS_QUERY, { skip });
+    const data = await graphql(MARKETS_QUERY, { skip }, fetchImpl);
     const page = data?.markets;
     if (!page || !Array.isArray(page.items)) throw new Error("Morpho markets page was missing");
     total = Number(page.pageInfo?.countTotal || page.items.length);
@@ -417,9 +417,9 @@ function summarizeConfiguration(config, market, positionPage, events, direct) {
   };
 }
 
-export async function runPreLiquidationCensus({ rpcUrls = BASE_RPCS, progress = () => {} } = {}) {
+export async function runPreLiquidationCensus({ rpcUrls = BASE_RPCS, progress = () => {}, fetchImpl = fetch } = {}) {
   const startedAt = new Date().toISOString();
-  const { markets, total } = await enumerateMarkets();
+  const { markets, total } = await enumerateMarkets(fetchImpl);
   const relevantMarkets = markets.filter((market) => Number(market.preLiquidations?.pageInfo?.countTotal || 0) > 0);
   progress({ stage: "markets", total, relevantMarkets: relevantMarkets.length });
   const marketPositions = await mapLimit(relevantMarkets, 6, async (market) => ({
