@@ -1961,6 +1961,10 @@ app.get("/mcp", (_req, res) => {
   });
 });
 
+app.get("/mcp/budget.json", (req, res, next) => {
+  import("./lib/mcp-budget.mjs").then(({ sendMcpBudget }) => sendMcpBudget(req, res)).catch(next);
+});
+
 // Compact skill contract for agents that probe a domain for a directly usable
 // instruction file before they parse OpenAPI or start an MCP session.
 mountMachineAcquisition(app, { publicUrl: PUBLIC_URL });
