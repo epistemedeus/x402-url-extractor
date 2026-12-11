@@ -9,10 +9,10 @@ import { registerCommerceRuntime } from "./commerce-journal-admission.mjs";
 // settles directly to OUR OWN Base wallet.
 //
 // Pinned x402 v2 packages:
-//   @x402/express     2.29.0   (paymentMiddlewareFromHTTPServer, x402ResourceServer)
-//   @x402/core        2.29.0   (HTTPFacilitatorClient)
-//   @x402/evm         2.29.0   (ExactEvmScheme)
-//   @x402/extensions  2.29.0   (declareDiscoveryExtension — Bazaar)
+//   @x402/express     2.34.0   (paymentMiddlewareFromHTTPServer, x402ResourceServer)
+//   @x402/core        2.34.0   (HTTPFacilitatorClient)
+//   @x402/evm         2.34.0   (ExactEvmScheme)
+//   @x402/extensions  2.34.0   (declareDiscoveryExtension, Bazaar)
 //
 // STANDARD BASE PAYMENT MODEL: the "exact" scheme settles USDC via an EIP-3009
 // transferWithAuthorization signed by the buyer. Funds move buyer -> payTo
@@ -74,6 +74,7 @@ import {
   CREDIT_PACK_SKU,
   ENRICH_BUYER_DESCRIPTION,
   ENRICH_PRICE_USD,
+  resolveCanonicalEnrichPrice,
   EXTRACT_BUYER_DESCRIPTION,
   EXTRACT_PRICE_USD,
   READ_BUYER_DESCRIPTION,
@@ -90,6 +91,20 @@ import {
   CREDIT_PACK_OUTPUT_EXAMPLE,
 } from "./credit-pack.mjs";
 import {
+  FREE_CALLS_LIMIT_HEADER,
+  FREE_CALLS_REMAINING_HEADER,
+  KEYLESS_TRIAL_EXTRACT_PATH,
+  KEYLESS_TRIAL_READ_PATH,
+  UPGRADE_PACK_HEADER,
+  createKeylessTrialQuota,
+  keylessTrialExhaustedBody,
+  keylessTrialLlmsSection,
+  keylessTrialOpenApiPaths,
+  parseFreeTrialDailyLimit,
+  resolvePublicBaseUrl,
+  upgradePackUrl,
+} from "./keyless-trial.mjs";
+import {
   PAYMENT_IDENTIFIER,
   declarePaymentIdentifierExtension,
   paymentIdentifierResourceServerExtension,
@@ -99,6 +114,7 @@ import {
   builderCodeResourceServerExtension,
   declareBuilderCodeExtension,
 } from "@x402/extensions/builder-code";
+import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { createMerchantFacilitator } from "./merchant-facilitator.mjs";
 import { createCommerceTrust } from "./commerce-trust.mjs";
 import {
@@ -443,7 +459,8 @@ const SCAN_PRICE = process.env.SCAN_PRICE || "$0.20";
 // SchemaForge: generates a paste-ready, corpus-tuned JSON-LD bundle + gap diff. Differentiated -> $0.25.
 const SCHEMAFORGE_PRICE = process.env.SCHEMAFORGE_PRICE || "$0.25";
 // Enrich: domain -> structured company card. Priced above the page routes.
-const ENRICH_PRICE = process.env.ENRICH_PRICE || ENRICH_PRICE_USD;
+// ENRICH_PRICE_USD wins over a stale $0.05 ENRICH_PRICE. Other overrides stay.
+const ENRICH_PRICE = resolveCanonicalEnrichPrice(process.env.ENRICH_PRICE, ENRICH_PRICE_USD);
 // Wallet-enrich: 0x address -> agent-ready on-chain profile (EOA/contract, native + token holdings,
 // token/NFT metadata, proxy + activity). Same ENRICHMENT category, aimed at the crypto-native agents who
 // actually transact USDC on Base. Priced at the proven micro-band to maximize first-paid-call odds -> $0.05.
@@ -1245,8 +1262,25 @@ const PAYMENT_OFFER_PREFLIGHT_OUTPUT_EXAMPLE = {
   findings: [],
   boundary: { credentialsUsed: false, paymentSigned: false, paymentSent: false, targetResponseBodyRead: false, openApiDocumentRead: true, redirectsFollowed: false },
 };
+// Circle Gateway shares one HTTP/1 header block with resource metadata.
+// The full preflight example no longer fits beside the x402 2.34 challenge
+// fields. The wire quote keeps a typed example; OpenAPI keeps the full contract.
+const CIRCLE_GATEWAY_QUOTE_EXAMPLE = Object.freeze({
+  ok: true,
+  decision: "parseable_offer",
+});
+const CIRCLE_GATEWAY_QUOTE_SCHEMA = Object.freeze({
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    ok: { type: "boolean" },
+    decision: { type: "string" },
+  },
+  required: ["ok", "decision"],
+});
+
 function declarePaymentOfferPreflightGetContract(routeKey) {
-  return declareDiscoveryContract({
+  const declared = declareDiscoveryContract({
     routeKey,
     ...(routeKey === "GET /commerce/payment-offer-preflight" ? {
       quoteOutputFields: PAYMENT_OFFER_PREFLIGHT_QUOTE_FIELDS,
@@ -1270,6 +1304,19 @@ function declarePaymentOfferPreflightGetContract(routeKey) {
     output: { example: PAYMENT_OFFER_PREFLIGHT_OUTPUT_EXAMPLE },
     outputSchema: paymentOfferPreflightOutputSchema(),
   });
+  if (routeKey === `GET ${CIRCLE_GATEWAY_PATH}`) {
+    const output = declared.bazaar?.schema?.properties?.output;
+    if (!output?.properties || !declared.bazaar.info?.output) {
+      throw new Error("Circle Gateway discovery quote is missing its output example");
+    }
+    declared.bazaar.info.output = { type: "json", example: { ...CIRCLE_GATEWAY_QUOTE_EXAMPLE } };
+    output.properties.example = structuredClone(CIRCLE_GATEWAY_QUOTE_SCHEMA);
+    const quoteResult = validateDiscoveryExtension(declared.bazaar);
+    if (!quoteResult.valid) {
+      throw new Error(`Circle Gateway quote example is invalid: ${quoteResult.errors.join("; ")}`);
+    }
+  }
+  return declared;
 }
 const circleGatewayDiscoveryExtensions = {
   ...COMMON_COMMERCE_EXTENSIONS,
@@ -1340,6 +1387,11 @@ publishGatewayPricedRoutes(REVENUE_ROUTES.map((route) => {
 }));
 const creditPacks = createCreditPackStore({
   dataDir: process.env.COMMERCE_DATA_DIR || `${process.cwd()}/data`,
+});
+const keylessPublicBase = resolvePublicBaseUrl(process.env);
+const keylessUpgradeUrl = upgradePackUrl(keylessPublicBase);
+const keylessTrialQuota = createKeylessTrialQuota({
+  limit: parseFreeTrialDailyLimit(process.env.FREE_TRIAL_DAILY_LIMIT),
 });
 
 const RESOURCE_DISCOVERY_METADATA = {
@@ -1659,6 +1711,10 @@ function renderServedLlmsTxt(catalog = machineActionCatalog()) {
     apiCatalogUrl: CANONICAL_API_CATALOG,
     sellerAuditSampleUrl: SELLER_INTEGRITY_AUDIT_SAMPLE_URL,
     freePageCompare: true,
+    keylessTrial: keylessTrialLlmsSection({
+      origin: keylessPublicBase,
+      limit: keylessTrialQuota.limit,
+    }),
   });
 }
 const currentAgentCard = () => buildAgentCard({
@@ -2503,6 +2559,7 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       },
     },
   };
+  Object.assign(document.paths, keylessTrialOpenApiPaths());
   const freeOperationMetadata = {
     "/v0/cards.json": { operationId: "listPlatformHealthCards", tags: ["Settlement Radar"] },
     "/v0/commerce-demand.json": { operationId: "getCommerceDemand", tags: ["Settlement Radar"] },
@@ -4578,6 +4635,43 @@ app.use((req, res, next) => {
   res.locals.samedaydeskPayment = Object.freeze({ protocol: "credit", creditId: redeemed.credit_id });
   return next();
 });
+
+function keylessClientIp(req) {
+  const ip = req.ip || req.socket?.remoteAddress || "unknown";
+  return ip.startsWith("::ffff:") ? ip.slice("::ffff:".length) : ip;
+}
+
+function keylessQueryError(req) {
+  const url = req.query?.url;
+  if (typeof url !== "string") return "url must be a public HTTP or HTTPS URL";
+  try {
+    if (!isPublicHttpUrl(url)) return "url must be a public HTTP or HTTPS URL";
+  } catch {
+    return "url must be a public HTTP or HTTPS URL";
+  }
+  if (req.path !== KEYLESS_TRIAL_EXTRACT_PATH) return null;
+  const limit = req.query.textExcerptLimitChars;
+  if (limit === undefined) return null;
+  if (typeof limit !== "string") return "textExcerptLimitChars must be supplied exactly once";
+  const parsed = parseTextExcerptLimit(limit);
+  return parsed.ok ? null : parsed.error;
+}
+
+// Keyless capped trial. Registered before both payment rails so a free call
+// never mints PAYMENT-REQUIRED. The paid routes below stay strict 402.
+app.get([KEYLESS_TRIAL_READ_PATH, KEYLESS_TRIAL_EXTRACT_PATH], async (req, res) => {
+  const error = keylessQueryError(req);
+  if (error) return unchargedInvalidRequest(res, error);
+  const quota = keylessTrialQuota.take(keylessClientIp(req));
+  res.set("Cache-Control", "no-store");
+  res.set(FREE_CALLS_LIMIT_HEADER, String(quota.limit));
+  res.set(FREE_CALLS_REMAINING_HEADER, String(quota.remaining));
+  res.set(UPGRADE_PACK_HEADER, keylessUpgradeUrl);
+  if (!quota.allowed) return res.status(402).json(keylessTrialExhaustedBody(keylessPublicBase));
+  if (req.path === KEYLESS_TRIAL_EXTRACT_PATH) return serveExtract(req, res);
+  return serveRead(req, res);
+});
+
 app.use((req, res, next) => {
   if (res.locals?.samedaydeskPayment?.protocol === "credit") return next();
   return mppDualStack.middleware(req, res, next);
@@ -4613,7 +4707,7 @@ app.get(CAREERS_BOARD_PATH, function serveCareersBoard(req, res) {
   }
   return res.status(200).json({ ...body, charged: true });
 });
-app.get("/extract", async (req, res) => {
+async function serveExtract(req, res) {
   const url = req.query.url;
   if (!url || typeof url !== "string") {
     return res.status(400).json({ ok: false, error: "missing required query param: url", charged: false });
@@ -4638,7 +4732,8 @@ app.get("/extract", async (req, res) => {
       capture: buildCapture({ textExcerptLimitChars: excerptLimit.value, bodyBytes: 0, charset: null, charsetSource: "default-utf-8" }),
     });
   }
-});
+}
+app.get("/extract", serveExtract);
 
 app.get(CREDIT_PACK_PATH, (_req, res) => {
   res.set("Cache-Control", "no-store");
@@ -4646,7 +4741,7 @@ app.get(CREDIT_PACK_PATH, (_req, res) => {
 });
 
 // Paid: bounded Markdown from the captured source body.
-app.get("/read", async (req, res) => {
+async function serveRead(req, res) {
   const url = req.query.url;
   if (!url || typeof url !== "string") {
     return res.status(400).json({ ok: false, error: "missing required query param: url" });
@@ -4671,7 +4766,8 @@ app.get("/read", async (req, res) => {
       }),
     });
   }
-});
+}
+app.get("/read", serveRead);
 
 // Paid: static supply-chain security scan of a public GitHub repo.
 app.get("/scan", async (req, res) => {

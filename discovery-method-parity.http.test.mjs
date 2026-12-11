@@ -186,7 +186,7 @@ test("declared methods, tool text, catalogs, and output schemas stay aligned", {
   }
   const extract = await fetch(`${merchant.base}/extract?url=https%3A%2F%2Fexample.com`);
   assert.equal(extract.status, 402);
-  assert.equal(challengeAmount(extract), "5000");
+  assert.equal(challengeAmount(extract), "50000");
   const batch = await fetch(`${merchant.base}${EXTRACT_BATCH_PATH}`, {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -18,7 +18,7 @@ const EXTRACT_URL = `${ORIGIN}/extract?url=https%3A%2F%2Fexample.com`;
 const PAY_TO = "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 const NETWORK = "eip155:8453";
 const ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-const AMOUNT = "5000";
+const AMOUNT = "50000";
 const ROUTE_LOCK_ARCHIVE = "https://neomorphic.io/downloads/route-lock/0.1.0/route-lock-0.1.0.tgz";
 const ROUTE_LOCK_LOCK = "https://neomorphic.io/downloads/route-lock/0.1.0/package-lock.json";
 const ROUTE_LOCK_ARCHIVE_SHA = "6f1b59e96eb4e6b222a0f5ac4db6cc9375a0f703e642b841f4c7de4bfa570cbf";

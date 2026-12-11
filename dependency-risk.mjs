@@ -28,12 +28,12 @@ export const ORIGINAL_AUDIT_COUNTS = Object.freeze({
 
 
 export const PAYMENT_PINS = Object.freeze({
-  "@x402/core": "2.29.0",
-  "@x402/evm": "2.29.0",
-  "@x402/express": "2.29.0",
-  "@x402/extensions": "2.29.0",
-  "@x402/mcp": "2.29.0",
-  "@x402/fetch": "2.29.0",
+  "@x402/core": "2.34.0",
+  "@x402/evm": "2.34.0",
+  "@x402/express": "2.34.0",
+  "@x402/extensions": "2.34.0",
+  "@x402/mcp": "2.34.0",
+  "@x402/fetch": "2.34.0",
   axios: "1.20.0",
   mppx: "0.8.15",
   zod: "4.6.7",
@@ -377,10 +377,17 @@ export function assertReviewedClosure(lock) {
     if (rows.some((row) => row.version !== version)) errors.push(`${name} must resolve to ${version}`);
   }
   const auditor = lock.packages?.["node_modules/agent-payment-integrity"];
+  const auditorCore = auditor?.dependencies?.["@x402/core"];
+  const auditorExtensions = auditor?.dependencies?.["@x402/extensions"];
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const overrideAligns = (name, declared) => !declared || declared === PAYMENT_PINS[name] || pkg.overrides?.[name] === PAYMENT_PINS[name];
   if (auditor?.resolved !== "https://github.com/epistemedeus/agent-payment-integrity/archive/91e920a22205c93773c70724b56bca7b6611542f.tar.gz"
       || auditor.integrity !== "sha512-Rr28T1XOU8Gkt/vEXYSF8DCrdUAW1pLQMjqB3bjgexFuPbjP5rH3A9FdvmS3NOpH+SrpKOsKOQBmhfqIrjuN0w=="
-      || auditor.dependencies?.["@x402/core"] !== PAYMENT_PINS["@x402/core"]
-      || auditor.dependencies?.["@x402/extensions"] !== PAYMENT_PINS["@x402/extensions"]) {
+      || !auditorCore || !auditorExtensions
+      || !overrideAligns("@x402/core", auditorCore)
+      || !overrideAligns("@x402/extensions", auditorExtensions)
+      || lock.packages?.["node_modules/agent-payment-integrity/node_modules/@x402/core"]
+      || lock.packages?.["node_modules/agent-payment-integrity/node_modules/@x402/extensions"]) {
     errors.push("agent-payment-integrity must use the combined source and aligned payment packages");
   }
   const fetchRows = one("@x402/fetch");

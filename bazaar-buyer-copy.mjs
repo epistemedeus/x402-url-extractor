@@ -6,6 +6,15 @@ import { EXTRACT_EXCERPT_OPTION_DESCRIPTION } from "./extract-excerpt-budget.mjs
 export const READ_PRICE_USD = "$0.05";
 export const EXTRACT_PRICE_USD = "$0.05";
 export const ENRICH_PRICE_USD = "$0.25";
+const LEGACY_ENRICH_PRICE_OVERRIDES = new Set(["$0.05", "0.05"]);
+
+// Railway still sets ENRICH_PRICE="$0.05", the pre-#323 default. That stale
+// value must not win over the buyer price. Any other explicit override stays.
+export function resolveCanonicalEnrichPrice(envValue, canonical = ENRICH_PRICE_USD) {
+  const value = typeof envValue === "string" ? envValue.trim() : "";
+  if (!value || LEGACY_ENRICH_PRICE_OVERRIDES.has(value)) return canonical;
+  return value;
+}
 export const CREDIT_PACK_PRICE_USD = "$5.00";
 
 export const READ_AMOUNT_ATOMIC = "50000";

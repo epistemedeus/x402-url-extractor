@@ -4,6 +4,7 @@ import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
 import { ENRICH_QUOTE_DESCRIPTION, READ_HEADER_DESCRIPTION } from "./bazaar-buyer-copy.mjs";
 import { getDiscoveryHeaderProfile, getDiscoveryHeaderProfileForInput } from "./discovery-contract.mjs";
+import { CIRCLE_GATEWAY_PATH } from "./circle-gateway-route.mjs";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
 export const PAYMENT_QUOTE_HTTP1_LIMIT = 6500;
@@ -479,8 +480,6 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       ? getDiscoveryHeaderProfile(path, req.method)
       : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
-    if (!headerDescription && !profile && fitsOriginal) return send.apply(this, arguments);
-
     const done = [callback, encoding, chunk].find(value => typeof value === "function");
     const encoded = this.getHeader(PAYMENT_REQUIRED);
     // A refused MPP credential can carry its ordinary MPP-only challenge.
@@ -495,11 +494,20 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       // An unreadable oversized quote follows the same unavailable response.
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
+    const sendFittingQuote = () => {
+      // Circle Gateway's unpaid 402 body is {}. Its header already carries
+      // Bazaar. Copy that extension into the body when the quote fits.
+      // Every other fitting quote keeps the body its handler wrote.
+      if (!bazaar || path !== CIRCLE_GATEWAY_PATH) return send.apply(this, arguments);
+      const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
+      return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
+    };
     // MPP can furnish its own x402-shaped credential challenge. Its mppx
     // extension identifies that response, distinct from a Gateway Bazaar quote.
     if (fitsOriginal && !bazaar && Object.hasOwn(paymentExtensions, "mppx")) return send.apply(this, arguments);
+    if (!headerDescription && !profile && fitsOriginal) return sendFittingQuote();
     if (!headerDescription && fitsOriginal && (!bazaar || (!profile?.indexed && bazaar.schema?.properties?.output?.properties?.example?.properties))) {
-      return send.apply(this, arguments);
+      return sendFittingQuote();
     }
     if (headerDescription && quote) {
       const banner = this.getHeader("X-Powered-By");

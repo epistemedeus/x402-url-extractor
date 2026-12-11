@@ -16,7 +16,7 @@ const cwd = path.dirname(fileURLToPath(import.meta.url));
 const PAYER = `0x${"2".repeat(40)}`;
 const PAY_TO = "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 const NETWORK = "eip155:8453";
-const PRICE_ATOMIC = "5000";
+const PRICE_ATOMIC = "50000";
 const TABLE_HTML = '<table><tr><th rowspan="2">Engine</th><th colspan="2">Support</th></tr><tr><th>Transpile</th><th>Reconcile</th></tr><tr><td>Alpha</td><td></td><td>Yes</td></tr><tr><td>Beta</td><td>No</td><td></td></tr></table>';
 
 function unusedPort() {
@@ -233,24 +233,27 @@ test("paid extract and read preserve source HTTP semantics without a second paym
   });
   merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url });
 
-  const discovery = await fetch(`${merchant.base}/extract`);
-  assert.equal(discovery.status, 402, "bare discovery remains available without payment");
-  assert.equal(discovery.headers.get("payment-response"), null);
-  const discoveryQuote = decodePaymentRequired(discovery);
-  const bazaar = discoveryQuote.extensions.bazaar;
-  assert.equal(validateDiscoveryExtension(bazaar).valid, true);
-  const missingInput = structuredClone(bazaar);
-  delete missingInput.info.input.queryParams;
-  assert.equal(validateDiscoveryExtension(missingInput).valid, false);
-  await discovery.body.cancel();
+  const bare = await fetch(`${merchant.base}/extract`);
+  assert.equal(bare.status, 400, "missing url is refused before a payment offer");
+  assert.equal(bare.headers.get("payment-required"), null);
+  assert.equal(bare.headers.get("payment-response"), null);
+  assert.equal((await bare.json()).charged, false);
 
   const requestUrl = `${merchant.base}/extract?url=${encodeURIComponent("https://ok.example/")}`;
+  let bazaar;
   for (const suffix of ["", "&textExcerptLimitChars=1", "&textExcerptLimitChars=2000", "&textExcerptLimitChars=40000"]) {
     const response = await fetch(requestUrl + suffix);
     assert.equal(response.status, 402, suffix);
     assert.equal(response.headers.get("payment-response"), null);
     const quote = decodePaymentRequired(response);
     assert.equal(quote.resource.url, requestUrl + suffix);
+    if (!bazaar) {
+      bazaar = quote.extensions.bazaar;
+      assert.equal(validateDiscoveryExtension(bazaar).valid, true);
+      const missingInput = structuredClone(bazaar);
+      delete missingInput.info.input.queryParams;
+      assert.equal(validateDiscoveryExtension(missingInput).valid, false);
+    }
     assert.deepEqual(quote.extensions.bazaar, bazaar);
     assert.deepEqual(quote.accepts.map(({ scheme, network, amount, payTo }) => ({ scheme, network, amount, payTo })), [
       { scheme: "exact", network: NETWORK, amount: PRICE_ATOMIC, payTo: PAY_TO },
