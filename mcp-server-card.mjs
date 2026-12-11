@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import registry from "./server.json" with { type: "json" };
 import { MODERN_MCP_PROTOCOL } from "./mcp-funnel.mjs";
@@ -45,6 +46,21 @@ function discoveryDocument(path) {
   return { media: cardMedia, body: cardDocument };
 }
 
+function representation(document) {
+  const body = Buffer.from(JSON.stringify(document.body));
+  return {
+    body,
+    etag: `"${createHash("sha256").update(body).digest("hex")}"`,
+    media: `${document.media}; charset=utf-8`,
+  };
+}
+
+function matchesEtag(header, etag) {
+  const value = Array.isArray(header) ? header.join(",") : String(header || "");
+  if (value.trim() === "*") return true;
+  return value.split(",").some((part) => part.trim().replace(/^W\//i, "") === etag);
+}
+
 export function mountGatewayMcpCards(app) {
   // Keep the Registry manifest and Server Card separate, as on the SDS apex.
   // These declarations never enter a payment parser.
@@ -69,7 +85,13 @@ export function mountGatewayMcpCards(app) {
   app.options(paths, (req, res, next) => paths.includes(req.path) ? res.status(204).end() : next());
   app.get(paths, (req, res, next) => {
     if (!paths.includes(req.path)) return next();
-    const document = discoveryDocument(req.path);
-    return res.set("Cache-Control", "public, max-age=3600").type(document.media).json(document.body);
+    const document = representation(discoveryDocument(req.path));
+    res.set("Cache-Control", "public, max-age=3600");
+    res.set("ETag", document.etag);
+    res.set("Content-Type", document.media);
+    res.set("Content-Length", String(document.body.length));
+    if (matchesEtag(req.headers["if-none-match"], document.etag)) return res.status(304).end();
+    if (req.method === "HEAD") return res.end();
+    return res.end(document.body);
   });
 }

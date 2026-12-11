@@ -78,6 +78,16 @@ const TOOL_METADATA = Object.freeze({
     title: "Search Contract-Qualified Services",
     description: "Search Agent402 and the official MPP catalog for paid machine services that both match a capability intent and guarantee buyer-required JSON response paths. Use `agent_discoverability_audit` when you are measuring one known seller's catalog reach or rank, `seller_integrity_audit` when you already know the exact seller route to inspect, or `payment_offer_preflight` when you already have one exact callable GET URL. This search excludes SameDayDesk-owned supply and unresolved routes before audit, uses no credential or wallet, sends no seller POST or target payment, reads no paid response body, and returns only a query digest.",
   },
+  sep2127_audit: {
+    title: "Audit SEP-2127 Wire Conformance",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    description: "Audit one public HTTPS origin for SEP-2127 server card parity, ai-catalog 0.9, quoted ETag, HEAD, OPTIONS, charset, MCP readOnlyHint, and ERC-8004 registration. Use `x402_budget_audit` when the question is the HTTP 402 header byte budget. Read-only. No payment is sent to the target.",
+  },
+  x402_budget_audit: {
+    title: "Audit x402 Payment Header Budget",
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    description: "Measure one public HTTPS URL for HTTP 402 PAYMENT-REQUIRED bytes, the HTTP/1 header block, Bazaar, CORS expose of payment-required, and the MPP Payment challenge. Use `sep2127_audit` for server card and catalog wire checks. Read-only. No payment is sent to the target.",
+  },
   agent_surface_budget_audit: {
     title: "Audit Agent Surface Budget",
     description: "Measure one public service's credential-free MCP tools/list, OpenAPI, or both declared discovery surfaces before any tool call or target payment. Use `agent_discoverability_audit` for catalog reach and rank, `seller_integrity_audit` for one exact operation's response contract, or this tool for byte budgets, heaviest definitions, missing selection contracts, and progressive-discovery fixes. Unselected surfaces are not fetched or judged. It follows no redirect, calls no target tool, sends no credential or target payment, and returns no target schema, response body, or session identifier.",

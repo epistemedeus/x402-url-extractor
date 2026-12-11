@@ -170,6 +170,14 @@ function assertSafeAttributionValue(value) {
   }
 }
 
+function assertExistingAllowlistedMetadata(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
+  for (const key of STRIPE_METADATA_KEYS) {
+    if (!Object.hasOwn(metadata, key)) continue;
+    assertSafeAttributionValue(metadata[key]);
+  }
+}
+
 function jwkHasPrivateMaterial(key) {
   return !!key && typeof key === "object" && JWK_PRIVATE_FIELDS.some((field) => Object.hasOwn(key, field));
 }
@@ -482,6 +490,11 @@ export function stripeDualMetadata(fields) {
 }
 
 export function applyStripeCheckoutAttribution(params, fields) {
+  const source = params && typeof params === "object" && !Array.isArray(params) ? params : {};
+  assertExistingAllowlistedMetadata(source.metadata);
+  assertExistingAllowlistedMetadata(source.payment_intent_data && source.payment_intent_data.metadata);
+  assertExistingAllowlistedMetadata(source.subscription_data && source.subscription_data.metadata);
+  assertExistingAllowlistedMetadata(source.invoice_creation && source.invoice_creation.invoice_data && source.invoice_creation.invoice_data.metadata);
   const dual = stripeDualMetadata(fields);
   const mode = params && params.mode;
   const next = {

@@ -207,7 +207,31 @@ test("SEP-2127 cards, ai-catalog, stable lastUpdated, and every paid 402 stay in
       method, route: action.route, valueBytes, lineBytes: block.lineBytes, blockBytes: block.headerBlockBytes,
     });
   }
-  assert.ok(measurements.length >= 20);
+  assert.equal(measurements.length, 25);
+  for (const route of ["/conformance/sep2127-audit", "/conformance/x402-budget-audit"]) {
+    const row = measurements.find((entry) => entry.route === route);
+    assert.ok(row, route);
+    assert.ok(row.valueBytes <= 6500, `${route} value is ${row?.valueBytes}`);
+    assert.ok(row.blockBytes < 8192, `${route} header block is ${row?.blockBytes}`);
+  }
+  const registration = await fetch(base + "/.well-known/agent-registration.json");
+  const registrationText = await registration.text();
+  assert.equal(registration.status, 200);
+  assert.equal(registration.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(registration.headers.get("access-control-allow-origin"), "*");
+  assert.match(registration.headers.get("etag") || "", /^"[0-9a-f]{64}"$/);
+  const registrationDocument = JSON.parse(registrationText);
+  assert.equal(registrationDocument.type, "https://eips.ethereum.org/EIPS/eip-8004#registration-v1");
+  assert.deepEqual(registrationDocument.registrations, []);
+  assert.equal(registrationText.includes("agentId"), false);
+  assert.equal(registration.headers.get("x-erc8004-response-hash"), null);
+  assert.equal(Object.hasOwn(registrationDocument, "responseHash"), false);
+  const registrationEndpoints = new Set(registrationDocument.services.map((service) => service.endpoint));
+  assert.equal(registrationEndpoints.has(`https://${host}/mcp/server-card`), true);
+  assert.equal(registrationEndpoints.has(`https://${host}/openapi.json`), true);
+  assert.equal(registrationEndpoints.has(`https://${host}/.well-known/ai-catalog.json`), true);
+  const openApiService = registrationDocument.services.find((service) => service.endpoint === `https://${host}/openapi.json`);
+  assert.equal(openApiService.version, "3.1.0");
 
   const refused = await fetch(base + "/mcp", {
     method: "POST",

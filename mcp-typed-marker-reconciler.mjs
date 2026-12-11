@@ -92,6 +92,8 @@ const CLOSED_TOOLS = Object.freeze(new Set([
   "transaction_receipt",
   "wallet_enrich",
   "wallet_policy_conformance",
+  "sep2127_audit",
+  "x402_budget_audit",
 ]));
 const ACTIONS = new Set(["drop", "emit"]);
 const RESULTS = new Set([

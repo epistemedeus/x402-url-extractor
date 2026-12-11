@@ -171,4 +171,34 @@ test("directory keys, attribution aliases, and checkout metadata fail closed", (
   }, fields);
   assert.equal(subscription.subscription_data.metadata.seat_count, "3");
   assert.equal(subscription.subscription_data.metadata.ref, ref);
+
+  const planted = ["buyer@example.com", "buyer\uFF20example.com", "203.0.113.10", `0x${"ab".repeat(20)}`];
+  for (const value of planted) {
+    assert.throws(() => applyStripeCheckoutAttribution({
+      mode: "payment",
+      metadata: { order_id: "buyer@example.com", attr_landing: value },
+    }, fields), (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
+    assert.throws(() => applyStripeCheckoutAttribution({
+      mode: "payment",
+      payment_intent_data: { metadata: { finding_id: "kept", attr_first: value } },
+    }, fields), (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
+  }
+  const kept = applyStripeCheckoutAttribution({
+    mode: "payment",
+    metadata: {
+      order_id: "buyer@example.com",
+      invoice_note: "203.0.113.10",
+      sds_care_order: "kept",
+      finding_id: `0x${"ab".repeat(20)}`,
+      sds_hosted_order: "kept",
+      journey_session: "buyer\uFF20example.com",
+    },
+  }, fields);
+  assert.equal(kept.metadata.order_id, "buyer@example.com");
+  assert.equal(kept.metadata.invoice_note, "203.0.113.10");
+  assert.equal(kept.metadata.sds_care_order, "kept");
+  assert.equal(kept.metadata.finding_id, `0x${"ab".repeat(20)}`);
+  assert.equal(kept.metadata.sds_hosted_order, "kept");
+  assert.equal(kept.metadata.journey_session, "buyer\uFF20example.com");
+  assert.equal(kept.metadata.attr_first, "landing");
 });

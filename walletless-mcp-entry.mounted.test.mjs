@@ -100,7 +100,7 @@ test("mounted streamable HTTP trial_read returns the frozen table and refuses pa
   const advertised = descriptor.json.freeTools.find((tool) => tool.name === TRIAL_READ_MCP_TOOL);
   assert.equal(advertised.consumesSharedTrialAllowance, true);
   assert.equal(advertised.discovery, descriptor.json.extractionTrial.discovery);
-  assert.equal(descriptor.json.paidToolCount, 23);
+  assert.equal(descriptor.json.paidToolCount, 25);
   assert.equal(descriptor.json.registered, true);
   const catalogAgreement = compareMcpCatalog(descriptor.json, listed.tools);
   assert.equal(catalogAgreement.ok, true, JSON.stringify(catalogAgreement.differences));

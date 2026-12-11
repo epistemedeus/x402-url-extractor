@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mountDeliveryJournalCoverage } from "./delivery-journal-coverage-http.mjs";
 import {
   mountExtractionTrial, EXTRACTION_TRIAL_DISCOVERY, createExtractionTrialBudget, executeBoundedTrialRead,
@@ -181,6 +182,21 @@ import {
   agentSurfaceBudgetAuditOutputSchema,
   normalizeAgentSurfaceBudgetAuditInput,
 } from "./agent-surface-budget-audit.mjs";
+import {
+  ConformanceAuditError,
+  SEP2127_AUDIT_EXAMPLE,
+  SEP2127_AUDIT_ROUTE,
+  X402_BUDGET_AUDIT_EXAMPLE,
+  X402_BUDGET_AUDIT_ROUTE,
+  auditSep2127,
+  auditX402Budget,
+  conformanceAuditAllowsLoopback,
+  conformanceAuditRejectsUnauthorized,
+  normalizeConformanceTarget,
+  sep2127AuditOutputSchema,
+  x402BudgetAuditOutputSchema,
+} from "./conformance-auditors.mjs";
+import { writeErc8004Json } from "./keccak256.mjs";
 import {
   SettlementProofError,
   normalizeSettlementProofInput,
@@ -435,6 +451,10 @@ const PAYMENT_OFFER_PREFLIGHT_PRICE = process.env.PAYMENT_OFFER_PREFLIGHT_PRICE 
 const SELLER_INTEGRITY_AUDIT_PRICE = process.env.SELLER_INTEGRITY_AUDIT_PRICE || "$0.01";
 const CONTRACT_QUALIFIED_SEARCH_PRICE = process.env.CONTRACT_QUALIFIED_SEARCH_PRICE || "$0.01";
 const AGENT_SURFACE_BUDGET_AUDIT_PRICE = process.env.AGENT_SURFACE_BUDGET_AUDIT_PRICE || "$0.01";
+const SEP2127_AUDIT_PRICE = process.env.SEP2127_AUDIT_PRICE || "$0.05";
+const X402_BUDGET_AUDIT_PRICE = process.env.X402_BUDGET_AUDIT_PRICE || "$0.05";
+const SEP2127_AUDIT_DESCRIPTION = "Read-only SEP-2127 wire audit of one public HTTPS origin. Checks the canonical MCP server card, the legacy server-card path, ai-catalog 0.9, quoted SHA-256 ETags, HEAD, OPTIONS, charset=utf-8, MCP readOnlyHint, and the ERC-8004 registration document. Returns pass or fail, exact failure codes, and a copy-paste fix. Sends no credential or payment to the target and follows no redirect.";
+const X402_BUDGET_AUDIT_DESCRIPTION = "Read-only x402 header budget for one exact public HTTPS URL. Measures the HTTP 402 PAYMENT-REQUIRED value, the HTTP/1 header block, the Bazaar extension, CORS expose of payment-required, and the MPP Payment challenge. Returns pass, warn, or fail with a byte breakdown and a copy-paste fix. Sends no credential or payment to the target and follows no redirect.";
 const PAYMENT_OFFER_CATALOG_SCHEMA = z.object({
   source: z.string().min(1).max(128).describe("Public catalog or registry name."),
   protocol: z.enum(["x402", "mpp"]).optional().describe("Optional advertised payment protocol."),
@@ -906,6 +926,8 @@ app.get("/healthz", async (_req, res) => {
       "seller-integrity-audit": SELLER_INTEGRITY_AUDIT_PRICE,
       "contract-qualified-search": CONTRACT_QUALIFIED_SEARCH_PRICE,
       "agent-surface-budget-audit": AGENT_SURFACE_BUDGET_AUDIT_PRICE,
+      "sep2127-audit": SEP2127_AUDIT_PRICE,
+      "x402-budget-audit": X402_BUDGET_AUDIT_PRICE,
       "settlement-proof": SETTLEMENT_PROOF_PRICE,
       "transaction-receipt": TRANSACTION_RECEIPT_PRICE,
       "solana-transaction-receipt": SOLANA_TRANSACTION_RECEIPT_PRICE,
@@ -1138,6 +1160,8 @@ const RESOURCES = [
   { url: `${PUBLIC_URL}/commerce/contract-qualified-search`, amount: priceToAtomic(CONTRACT_QUALIFIED_SEARCH_PRICE), description: "Search Agent402 and the official MPP catalog for paid machine services that both match a capability intent and guarantee buyer-required JSON output paths. Returns bounded machine-buyable or contract-ready candidates plus controlled rejection reasons. Rejects unresolved routes and owned supply before audit, uses no credentials or wallet, sends no seller POST or target payment, reads no paid response body, and retains only a query digest.", mimeType: "application/json" },
   { url: `${PUBLIC_URL}/distribution/agent-surface-budget-audit`, amount: priceToAtomic(AGENT_SURFACE_BUDGET_AUDIT_PRICE), description: "Measure one public service's free MCP tools/list, OpenAPI, or both before an agent calls or pays. Returns byte counts, byte-derived token estimates, missing selection contracts, heaviest definitions, budget decisions, and progressive-discovery fixes. Unselected surfaces are not fetched or judged. Uses public pinned DNS, follows no redirect, sends no credential or target payment, and calls no target tool.", mimeType: "application/json" },
   { url: `${PUBLIC_URL}${CAREERS_BOARD_PATH}`, amount: CAREERS_BOARD_AMOUNT_ATOMIC, description: CAREERS_BOARD_DESCRIPTION, mimeType: "application/json" },
+  { url: `${PUBLIC_URL}${SEP2127_AUDIT_ROUTE}`, amount: priceToAtomic(SEP2127_AUDIT_PRICE), description: SEP2127_AUDIT_DESCRIPTION, mimeType: "application/json" },
+  { url: `${PUBLIC_URL}${X402_BUDGET_AUDIT_ROUTE}`, amount: priceToAtomic(X402_BUDGET_AUDIT_PRICE), description: X402_BUDGET_AUDIT_DESCRIPTION, mimeType: "application/json" },
   ...(EXTRACT_BATCH_ENABLED ? [extractBatchResource({ publicUrl: PUBLIC_URL })] : []),
   ...(LOCKFILE_PIN_DELTA_ENABLED ? [lockfilePinDeltaResource({ publicUrl: PUBLIC_URL })] : []),
 ];
@@ -1307,6 +1331,8 @@ const RESOURCE_DISCOVERY_METADATA = {
   "/security/wallet-policy-conformance": { operationId: "evaluateWalletPolicyConformance", tags: ["Security"] },
   "/security/stateful-wallet-policy-conformance": { operationId: "evaluateStatefulWalletPolicyConformance", tags: ["Security"] },
   [CAREERS_BOARD_PATH]: { operationId: "readNamedCareersBoard", tags: ["Web Data"] },
+  [SEP2127_AUDIT_ROUTE]: { operationId: "auditSep2127Conformance", tags: ["Distribution"] },
+  [X402_BUDGET_AUDIT_ROUTE]: { operationId: "auditX402Budget", tags: ["Agent Operations"] },
 };
 
 mountOrderPayments(app, { merchant: PAY_TO, network: NETWORK, facilitator: facilitatorClient, trust: commerceTrust });
@@ -1655,10 +1681,61 @@ const solanaAgentRegistration = buildSolanaAgentRegistration({
   ...(process.env.SOLANA_AGENT_ASSET ? { agentAsset: process.env.SOLANA_AGENT_ASSET } : {}),
 });
 
-app.get("/.well-known/agent-registration.json", (_req, res) => {
-  res.set("Cache-Control", "public, max-age=300");
-  return res.json(solanaAgentRegistration);
-});
+function erc8004RegistrationDocument(base) {
+  const origin = new URL(PUBLIC_URL).origin;
+  const services = (Array.isArray(base.services) ? base.services : []).map((service) => (
+    service?.name === "OpenAPI" && service.endpoint === `${origin}/openapi.json`
+      ? { ...service, version: "3.1.0" }
+      : { ...service }
+  ));
+  for (const service of [
+    { name: "MCP Server Card", endpoint: `${origin}/mcp/server-card` },
+    { name: "AI Catalog", endpoint: `${origin}/.well-known/ai-catalog.json` },
+  ]) {
+    if (!services.some((entry) => entry.endpoint === service.endpoint)) services.push(service);
+  }
+  return {
+    ...base,
+    type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+    services,
+    registrations: [],
+  };
+}
+
+const erc8004RegistrationBytes = Buffer.from(JSON.stringify(erc8004RegistrationDocument(solanaAgentRegistration)));
+const erc8004RegistrationEtag = `"${createHash("sha256").update(erc8004RegistrationBytes).digest("hex")}"`;
+const erc8004RegistrationMethods = "GET, HEAD, OPTIONS";
+
+function erc8004RegistrationNotModified(header) {
+  const value = Array.isArray(header) ? header.join(",") : String(header || "");
+  if (value.trim() === "*") return true;
+  return value.split(",").some((part) => part.trim().replace(/^W\//i, "") === erc8004RegistrationEtag);
+}
+
+function serveErc8004Registration(req, res) {
+  res.set({
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": erc8004RegistrationMethods,
+    "Access-Control-Allow-Headers": "Accept, Content-Type, If-None-Match",
+    "Access-Control-Expose-Headers": "ETag",
+    "Cache-Control": "public, max-age=300",
+    ETag: erc8004RegistrationEtag,
+    "X-Content-Type-Options": "nosniff",
+  });
+  if (req.method === "OPTIONS") return res.status(204).end();
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.set("Allow", erc8004RegistrationMethods);
+    return res.status(405).type("application/json; charset=utf-8").send({ error: "method_not_allowed", charged: false });
+  }
+  if (erc8004RegistrationNotModified(req.headers["if-none-match"])) return res.status(304).end();
+  res.status(200);
+  res.set("Content-Type", "application/json; charset=utf-8");
+  res.set("Content-Length", String(erc8004RegistrationBytes.length));
+  if (req.method === "HEAD") return res.end();
+  return res.end(erc8004RegistrationBytes);
+}
+
+app.all("/.well-known/agent-registration.json", serveErc8004Registration);
 
 app.get(serviceDeploymentPublication.paths.statement, (_req, res) => {
   res.set("Cache-Control", "public, max-age=300, must-revalidate");
@@ -2021,7 +2098,7 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       },
       "/.well-known/glama.json": { get: { summary: "Project-owned Glama connector maintainer verification.", responses: { "200": { description: "Glama connector verification" } } } },
       "/.well-known/x402-verification.json": { get: { summary: "Public server-ownership proof for the x402.jobs resource registry.", responses: { "200": { description: "x402.jobs ownership verification" } } } },
-      "/.well-known/agent-registration.json": { get: { summary: "ERC-8004-compatible SameDayDesk registration metadata for the Solana Agent Registry.", responses: { "200": { description: "SameDayDesk agent identity, service endpoints, settlement wallet, and x402 support" } } } },
+      "/.well-known/agent-registration.json": { get: { summary: "ERC-8004 registration metadata. registrations is an empty array until an on-chain agent id is published. Services link the MCP server card, OpenAPI 3.1, and the AI catalog.", responses: { "200": { description: "ERC-8004 registration document with service endpoints and an empty registrations array" } } } },
       "/.well-known/agent-payment-policy-service-deployment.json": { get: { summary: "Signed short-lived binding from the ERC-8004 agent wallet to the canonical SameDayDesk origin, exact paid routes, and exact x402 and MPP settlement identities.", responses: { "200": { description: "Ed25519 JWS deployment statement plus public identity pointers" } } } },
       "/.well-known/agent-payment-policy-service-deployment.pem": { get: { summary: "Ed25519 public key whose raw 32-byte value is the ERC-8004 operational Solana wallet.", responses: { "200": { description: "PEM-encoded Ed25519 public key" } } } },
       "/schemas/wallet-policy-conformance-v1.json": { get: { summary: "Free canonical case matrix and JSON Schemas for the wallet-policy conformance product.", responses: { "200": { description: "Versioned credential-free wallet-policy conformance contract" } } } },
@@ -2202,6 +2279,28 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       "/defi/morpho-market-underwrite": { get: { summary: RESOURCES[9].description, parameters: [{ name: "marketId", in: "query", required: true, description: "Morpho market ID on Base mainnet.", schema: { type: "string", pattern: "^0x[0-9a-fA-F]{64}$" } }], responses: { "200": { description: "deterministic multi-source Morpho market underwriting evidence" }, "400": { description: "invalid request, charged nothing" }, "402": { description: `payment required (x402, ${MORPHO_MARKET_UNDERWRITE_PRICE} USDC base)` } } } },
       "/defi/morpho-preliquidation-replay": { get: { summary: RESOURCES[10].description, parameters: [{ name: "transactionHash", in: "query", required: true, description: "Successful Base transaction containing a Morpho PreLiquidate event.", schema: { type: "string", pattern: "^0x[0-9a-fA-F]{64}$" } }], responses: { "200": { description: "historical deterministic Morpho PreLiquidation event replay" }, "400": { description: "invalid request, charged nothing" }, "402": { description: `payment required (x402, ${MORPHO_PRELIQUIDATION_REPLAY_PRICE} USDC base)` } } } },
       "/data/careers-board": { get: { summary: CAREERS_BOARD_DESCRIPTION, parameters: [{ name: "board", in: "query", required: true, description: "Named board id or alias. Initial reference ids are acxiom and liveramp. A bare credential-free GET still returns unsigned terms.", schema: { type: "string", example: "acxiom" } }, { name: "company", in: "query", required: false, description: "Optional alias. When board is also set, both must resolve to the same id.", schema: { type: "string" } }], responses: { "200": { description: "Prepared named-board observation after payment. Coverage stays explicit. HTTP 200 is not a claim that every company role was returned." }, "400": { description: "invalid named board, charged nothing" }, "402": { description: `payment required (x402 or MPP, ${CAREERS_BOARD_PRICE_USD} USDC)` }, "503": { description: "source unavailable before settlement, charged nothing, not an empty board" } } } },
+      [SEP2127_AUDIT_ROUTE]: {
+        get: {
+          summary: SEP2127_AUDIT_DESCRIPTION,
+          parameters: [{ name: "url", in: "query", required: true, description: "Public HTTPS URL. The audit reads that URL's origin.", schema: { type: "string", format: "uri", maxLength: 2048, example: "https://example.com" } }],
+          responses: {
+            "200": { description: "SEP-2127 wire pass or fail, failure codes, and a copy-paste fix" },
+            "400": { description: "invalid or blocked url, charged nothing" },
+            "402": { description: `payment required (x402 or MPP, ${SEP2127_AUDIT_PRICE} USDC base)` },
+          },
+        },
+      },
+      [X402_BUDGET_AUDIT_ROUTE]: {
+        get: {
+          summary: X402_BUDGET_AUDIT_DESCRIPTION,
+          parameters: [{ name: "url", in: "query", required: true, description: "Exact public HTTPS URL whose unpaid HTTP 402 header budget is measured.", schema: { type: "string", format: "uri", maxLength: 2048, example: "https://example.com/" } }],
+          responses: {
+            "200": { description: "x402 header budget pass, warn, or fail, with byte counts and a copy-paste fix" },
+            "400": { description: "invalid or blocked url, charged nothing" },
+            "402": { description: `payment required (x402 or MPP, ${X402_BUDGET_AUDIT_PRICE} USDC base)` },
+          },
+        },
+      },
     },
   };
   document.paths["/work/opportunity-preflight"].post = {
@@ -2914,6 +3013,25 @@ app.get("/commerce/contract-qualified-search", (req, res, next) => {
 // Validate the exact public discovery surfaces and budgets before either rail
 // charges. DNS, MCP initialize/tools-list, and OpenAPI acquisition happen only
 // after settlement.
+function validateConformanceAuditRequest(req, res, next) {
+  if (isUnsignedDiscoveryProbe(req)) return next();
+  try {
+    normalizeConformanceTarget(req.query.url, { allowLoopback: conformanceAuditAllowsLoopback() });
+    return next();
+  } catch (error) {
+    const message = error instanceof ConformanceAuditError ? error.message : "invalid conformance audit url";
+    res.set("Cache-Control", "no-store");
+    return res.status(400).json({
+      ok: false,
+      error: message,
+      code: error?.code || "invalid_url",
+      charged: false,
+    });
+  }
+}
+app.get(SEP2127_AUDIT_ROUTE, validateConformanceAuditRequest);
+app.get(X402_BUDGET_AUDIT_ROUTE, validateConformanceAuditRequest);
+
 app.get("/distribution/agent-surface-budget-audit", (req, res, next) => {
   if (isUnsignedDiscoveryProbe(req)) return next();
   try {
@@ -3793,6 +3911,54 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
           }),
         },
       },
+      [`GET ${SEP2127_AUDIT_ROUTE}`]: {
+        ...bazaarResourceMetadataFor(SEP2127_AUDIT_ROUTE),
+        accepts: [{ scheme: "exact", price: SEP2127_AUDIT_PRICE, network: NETWORK, payTo: PAY_TO }],
+        description: SEP2127_AUDIT_DESCRIPTION,
+        mimeType: "application/json",
+        extensions: {
+          ...COMMON_COMMERCE_EXTENSIONS,
+          ...declareDiscoveryContract({
+            routeKey: `GET ${SEP2127_AUDIT_ROUTE}`,
+            quoteOutputFields: { decision: true },
+            input: { url: "https://example.com" },
+            inputSchema: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                url: { type: "string", format: "uri", maxLength: 2048, description: "Public HTTPS URL. The audit reads that URL's origin." },
+              },
+              required: ["url"],
+            },
+            output: { example: SEP2127_AUDIT_EXAMPLE },
+            outputSchema: sep2127AuditOutputSchema(),
+          }),
+        },
+      },
+      [`GET ${X402_BUDGET_AUDIT_ROUTE}`]: {
+        ...bazaarResourceMetadataFor(X402_BUDGET_AUDIT_ROUTE),
+        accepts: [{ scheme: "exact", price: X402_BUDGET_AUDIT_PRICE, network: NETWORK, payTo: PAY_TO }],
+        description: X402_BUDGET_AUDIT_DESCRIPTION,
+        mimeType: "application/json",
+        extensions: {
+          ...COMMON_COMMERCE_EXTENSIONS,
+          ...declareDiscoveryContract({
+            routeKey: `GET ${X402_BUDGET_AUDIT_ROUTE}`,
+            quoteOutputFields: { decision: true },
+            input: { url: "https://example.com/" },
+            inputSchema: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                url: { type: "string", format: "uri", maxLength: 2048, description: "Exact public HTTPS URL whose unpaid HTTP 402 header budget is measured." },
+              },
+              required: ["url"],
+            },
+            output: { example: X402_BUDGET_AUDIT_EXAMPLE },
+            outputSchema: x402BudgetAuditOutputSchema(),
+          }),
+        },
+      },
       "GET /distribution/agent-surface-budget-audit": {
         ...bazaarResourceMetadataFor("/distribution/agent-surface-budget-audit"),
         accepts: [{ scheme: "exact", price: AGENT_SURFACE_BUDGET_AUDIT_PRICE, network: NETWORK, payTo: PAY_TO }],
@@ -4187,7 +4353,7 @@ const servePaymentOfferPreflight = async (req, res) => {
 
 const serveSellerIntegrityAudit = async (req, res) => {
   res.set("Cache-Control", "no-store");
-  return res.json(await sellerIntegrityAudit(res.locals.sellerIntegrityAuditInput));
+  return writeErc8004Json(res, 200, await sellerIntegrityAudit(res.locals.sellerIntegrityAuditInput));
 };
 
 const serveContractQualifiedSearch = async (req, res) => {
@@ -4197,19 +4363,34 @@ const serveContractQualifiedSearch = async (req, res) => {
 
 const serveAgentSurfaceBudgetAudit = async (req, res) => {
   res.set("Cache-Control", "no-store");
-  return res.json(await agentSurfaceBudgetAudit(res.locals.agentSurfaceBudgetAuditInput));
+  return writeErc8004Json(res, 200, await agentSurfaceBudgetAudit(res.locals.agentSurfaceBudgetAuditInput));
 };
 
 const serveSettlementProof = async (req, res) => {
   res.set("Cache-Control", "no-store");
-  return res.json(await settlementProof(req.query));
+  return writeErc8004Json(res, 200, await settlementProof(req.query));
 };
 
 const serveTransactionReceipt = async (req, res) => {
   res.set("Cache-Control", "no-store");
   const body = await transactionReceipt(req.query);
   noteReceiptRetention(req, res, body);
-  return res.json(body);
+  return writeErc8004Json(res, 200, body);
+};
+
+const conformanceAuditOptions = () => ({
+  allowLoopback: conformanceAuditAllowsLoopback(),
+  rejectUnauthorized: conformanceAuditRejectsUnauthorized(),
+});
+
+const serveSep2127Audit = async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  return writeErc8004Json(res, 200, await auditSep2127(req.query.url, conformanceAuditOptions()));
+};
+
+const serveX402BudgetAudit = async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  return writeErc8004Json(res, 200, await auditX402Budget(req.query.url, conformanceAuditOptions()));
 };
 
 const serveSolanaTransactionReceipt = async (req, res) => {
@@ -4564,9 +4745,9 @@ app.post("/work/opportunity-preflight", serveOpportunityPreflight);
 app.get("/distribution/agent-discoverability-audit", async (req, res) => {
   try {
     res.set("Cache-Control", "no-store");
-    return res.json(await agentDiscoverabilityAudit(req.query));
+    return writeErc8004Json(res, 200, await agentDiscoverabilityAudit(req.query));
   } catch (error) {
-    return res.status(503).json({
+    return writeErc8004Json(res, 503, {
       ok: false,
       error: String(error?.message || error),
       boundary: "No catalog credential or catalog payment was used. Target-origin fetching occurs only when surfaceAudit was explicitly enabled.",
@@ -4581,6 +4762,8 @@ app.post("/commerce/payment-offer-preflight", servePaymentOfferPreflight);
 app.get("/commerce/seller-integrity-audit", serveSellerIntegrityAudit);
 app.get("/commerce/contract-qualified-search", serveContractQualifiedSearch);
 app.get("/distribution/agent-surface-budget-audit", serveAgentSurfaceBudgetAudit);
+app.get(SEP2127_AUDIT_ROUTE, serveSep2127Audit);
+app.get(X402_BUDGET_AUDIT_ROUTE, serveX402BudgetAudit);
 app.get("/commerce/settlement-proof", serveSettlementProof);
 app.get("/chain/transaction-receipt", serveTransactionReceipt);
 app.get("/chain/solana-transaction-receipt", serveSolanaTransactionReceipt);
@@ -4700,6 +4883,8 @@ app.get("/", (req, res) => {
       "GET /commerce/seller-integrity-audit?origin=&route=&method=&requiredPaths=&requireBazaar=&referral=": `${SELLER_INTEGRITY_AUDIT_PRICE} - audit one paid GET or POST seller route for buyer-required response paths. GET verifies live unpaid terms; POST is static-safe and sends no target request. Optional referral labels a receipt-derived acquisition path without changing price or authorization.`,
       "GET /commerce/contract-qualified-search?query=&requiredPaths=&maxPriceDisplayUnits=&limit=": `${CONTRACT_QUALIFIED_SEARCH_PRICE} - search Agent402 and MPP for services whose exact seller contract guarantees buyer-required output paths before authorization.`,
       "GET /distribution/agent-surface-budget-audit?origin=&surfaceMode=&mcpPath=&openApiPath=&mcpBudgetBytes=&openApiBudgetBytes=": `${AGENT_SURFACE_BUDGET_AUDIT_PRICE} - measure MCP, OpenAPI, or both agent-context surfaces, rank the heaviest definitions, and return fixes without calling a target tool.`,
+      [`GET ${SEP2127_AUDIT_ROUTE}?url=`]: `${SEP2127_AUDIT_PRICE} - read-only SEP-2127 wire audit for one HTTPS origin: server card, AI catalog, ETag, HEAD, OPTIONS, charset, MCP readOnlyHint, and ERC-8004 registration.`,
+      [`GET ${X402_BUDGET_AUDIT_ROUTE}?url=`]: `${X402_BUDGET_AUDIT_PRICE} - read-only x402 header budget for one HTTPS URL: PAYMENT-REQUIRED bytes, HTTP/1 header block, Bazaar, CORS, and MPP challenge.`,
       "GET /commerce/settlement-proof?transactionHash=&recipient=&amountAtomic=&payer=": `${SETTLEMENT_PROOF_PRICE} - verify one claimed canonical Base USDC transfer against the successful on-chain receipt, with exact recipient, amount, and optional payer binding.`,
       "GET /chain/transaction-receipt?transactionHash=&network=": `${TRANSACTION_RECEIPT_PRICE} - normalized Base or Ethereum receipt status, block time, gas fee, decoded ERC-20 transfers, and canonical USDC transfer evidence.`,
       "GET /chain/solana-transaction-receipt?signature=&mint=&recipient=&amountAtomic=&payer=": `${SOLANA_TRANSACTION_RECEIPT_PRICE} - normalized finalized Solana receipt, SPL-token owner deltas, canonical USDC deltas, and optional exact settlement verification.`,
@@ -4882,6 +5067,26 @@ import("./mcp-server.mjs")
             maxResponseBytes: CAREERS_BOARD_MAX_BYTES,
           },
           tags: ["careers", "job-board", "coverage"],
+        },
+        {
+          name: "sep2127_audit",
+          description: SEP2127_AUDIT_DESCRIPTION,
+          price: SEP2127_AUDIT_PRICE,
+          inputSchema: {
+            url: z.string().url().max(2048).describe("Public HTTPS URL. The audit reads that URL's origin for the server card, AI catalog, MCP readOnlyHint, and ERC-8004 registration. Use x402_budget_audit for the 402 header byte budget."),
+          },
+          run: (args) => auditSep2127(args.url, conformanceAuditOptions()),
+          tags: ["distribution", "sep-2127", "mcp", "erc-8004", "conformance"],
+        },
+        {
+          name: "x402_budget_audit",
+          description: X402_BUDGET_AUDIT_DESCRIPTION,
+          price: X402_BUDGET_AUDIT_PRICE,
+          inputSchema: {
+            url: z.string().url().max(2048).describe("Exact public HTTPS URL whose unpaid HTTP 402 PAYMENT-REQUIRED value, header block, Bazaar extension, CORS, and MPP challenge are measured. Use sep2127_audit for server card and catalog wire checks."),
+          },
+          run: (args) => auditX402Budget(args.url, conformanceAuditOptions()),
+          tags: ["payments", "x402", "mpp", "header-budget", "conformance"],
         },
         { name: "extract", description: RESOURCES[0].description, price: EXTRACT_PRICE, inputSchema: { url: z.string().describe("Public HTTP(S) URL. Choose extract for metadata, JSON-LD, headings, links, and a bounded text excerpt; use read for longer bounded Markdown. Content is fetched without JavaScript rendering. Check status/sourceOk/error/capture; ok means a typed extract record, not source completeness."), textExcerptLimitChars: merchantInteger().min(1).max(EXTRACT_TEXT_EXCERPT_MAX_CHARS).optional().describe(EXTRACT_EXCERPT_OPTION_DESCRIPTION) }, outputSchema: extractMcpOutputSchema, run: (a) => extract(a.url, { textExcerptLimitChars: a.textExcerptLimitChars }), tags: ["web", "extract", "structured-data"] },
         ...(EXTRACT_BATCH_ENABLED ? [{

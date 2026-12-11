@@ -46,6 +46,8 @@ const headerOutputFields = new Map([
   ["GET /chain/transaction-receipt", ["decision", "transaction.status"]],
   ["GET /commerce/contract-qualified-search", ["decision", "qualified.route"]],
   ["GET /distribution/agent-surface-budget-audit", ["decision"]],
+  ["GET /conformance/sep2127-audit", ["decision"]],
+  ["GET /conformance/x402-budget-audit", ["decision"]],
   ["GET /enrich", ["domain", "company.name"]],
   ["GET /deep-audit", ["summary.aiReadinessScore", "summary.grade"]],
   ["GET /read", ["url", "markdown"]],
@@ -74,6 +76,16 @@ const indexedHeaderExamples = new Map([
   }],
   ["GET /distribution/agent-surface-budget-audit", {
     queryParams: { origin: "https://ein.llc" },
+    outputFields: ["decision"],
+    requiredQueryFallback: true,
+  }],
+  ["GET /conformance/sep2127-audit", {
+    queryParams: { url: "https://example.com" },
+    outputFields: ["decision"],
+    requiredQueryFallback: true,
+  }],
+  ["GET /conformance/x402-budget-audit", {
+    queryParams: { url: "https://example.com/" },
     outputFields: ["decision"],
     requiredQueryFallback: true,
   }],

@@ -1132,6 +1132,7 @@ async function prepareMerchantMcp({
         readOnlyHint: false,
         destructiveHint: true,
         openWorldHint: true,
+        ...(t.annotations || {}),
       },
       description: advertisedToolDescription(t),
       inputSchema: t.inputSchema,

@@ -3081,6 +3081,8 @@ const MCP_TYPED_CLOSED_TOOLS = Object.freeze(new Set([
   "transaction_receipt",
   "wallet_enrich",
   "wallet_policy_conformance",
+  "sep2127_audit",
+  "x402_budget_audit",
 ]));
 const MCP_TYPED_ACTIONS = new Set(["drop", "emit"]);
 const MCP_TYPED_RESULTS = new Set([

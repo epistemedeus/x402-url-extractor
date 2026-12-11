@@ -111,6 +111,8 @@ export const DEFAULT_PAID_ROUTES = new Set([
   "/chain/solana-transaction-receipt",
   "/security/wallet-policy-conformance",
   "/security/stateful-wallet-policy-conformance",
+  "/conformance/sep2127-audit",
+  "/conformance/x402-budget-audit",
 ]);
 
 function headerValue(headers, name) {

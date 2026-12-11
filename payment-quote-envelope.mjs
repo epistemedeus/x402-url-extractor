@@ -18,6 +18,8 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
   "/chain/solana-transaction-receipt": "Verify one Solana transaction against its chain receipt.",
   "/commerce/seller-integrity-audit": "Audit seller payment terms.",
   "/distribution/agent-surface-budget-audit": "API size",
+  "/conformance/sep2127-audit": "SEP-2127 wire",
+  "/conformance/x402-budget-audit": "402 byte budget",
   "/chain/transaction-receipt": "Read a Base or Ethereum receipt.",
   "/commerce/contract-qualified-search": "Find APIs by response contract.",
   "/enrich": "Read public company and domain data.",
@@ -32,6 +34,8 @@ const headerDescriptions = Object.freeze({
   "/chain/transaction-receipt": "Base or Ethereum transaction receipt from one hash: check success or revert, block time, gas fees and ERC-20 or USDC transfers without signing or sending funds.",
   "/commerce/contract-qualified-search": "Contract-qualified API search for x402 and MPP buyers: find paid routes with required JSON output paths, price limits and machine-buyable response contracts.",
   "/distribution/agent-surface-budget-audit": "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.",
+  "/conformance/sep2127-audit": "SEP-2127 wire audit for one HTTPS origin: server card, catalog 0.9, ETag, HEAD, OPTIONS, charset, MCP readOnlyHint, and agent registration.",
+  "/conformance/x402-budget-audit": "x402 header budget for one HTTPS URL: PAYMENT-REQUIRED bytes, HTTP/1 header block, Bazaar, CORS, and MPP challenge.",
   "/read": "Webpage to Markdown for AI agents from one public URL: return bounded readable text with source status and truncation details without JavaScript execution.",
   "/commerce/ein-intake-precheck": "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.",
 });
