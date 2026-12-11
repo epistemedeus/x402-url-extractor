@@ -133,6 +133,17 @@ export const SETTLED_PATHS = new Set([
   "/distribution/agent-surface-budget-audit",
   "/read",
   "/commerce/ein-intake-precheck",
+  "/extract",
+  "/enrich",
+  "/scan",
+  "/schemaforge",
+  "/wallet-enrich",
+  "/defi/morpho-position",
+]);
+
+/** Acxiom careers returned 503 before settlement. Do not resend that request. */
+export const RECEIVE_ONLY_PATHS = new Set([
+  "/data/careers-board",
 ]);
 
 export const MAIN_HELD_INPUTS = Object.freeze([
@@ -200,6 +211,7 @@ export function authorizeFiniteCall(input) {
   try { pathname = new URL(input.requestUrl).pathname; }
   catch { throw new Error("finite_route_url_invalid"); }
   if (SETTLED_PATHS.has(pathname)) throw new Error("settled_route_unpaid");
+  if (RECEIVE_ONLY_PATHS.has(pathname)) throw new Error("receive_only_source_failure");
   if (input.outstandingUnknownSends.some((row) => row?.state === "settlement_unknown")) {
     throw new Error("unknown_send_receive_only");
   }

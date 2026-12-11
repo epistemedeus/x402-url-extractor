@@ -2,81 +2,105 @@ TAP version 13
 # Subtest: journal bytes stay the enrolled unknown-send journal
 ok 1 - journal bytes stay the enrolled unknown-send journal
   ---
-  duration_ms: 1.029082
+  duration_ms: 1.028661
   type: 'test'
   ...
 # Subtest: route input keeps the absolute request and refuses a relative or over-timeout challenge
 ok 2 - route input keeps the absolute request and refuses a relative or over-timeout challenge
   ---
-  duration_ms: 0.502952
+  duration_ms: 0.510945
   type: 'test'
   ...
 # Subtest: indexing echo admits resource plus bazaar and stores no signature
 ok 3 - indexing echo admits resource plus bazaar and stores no signature
   ---
-  duration_ms: 0.269734
+  duration_ms: 0.270875
   type: 'test'
   ...
 # Subtest: extension responses keep processing, success, and rejectedReason
 ok 4 - extension responses keep processing, success, and rejectedReason
   ---
-  duration_ms: 0.687052
+  duration_ms: 0.668253
   type: 'test'
   ...
 # Subtest: unknown send is receive-only and the journal refuses a second send
 ok 5 - unknown send is receive-only and the journal refuses a second send
   ---
-  duration_ms: 4.380872
+  duration_ms: 5.724624
   type: 'test'
   ...
 # Subtest: explicit useful subset stays inside 722000 and drops placeholders
 ok 6 - explicit useful subset stays inside 722000 and drops placeholders
   ---
-  duration_ms: 0.437201
+  duration_ms: 0.451341
   type: 'test'
   ...
-# Subtest: existing signer is called once only inside the balance prefix
-ok 7 - existing signer is called once only inside the balance prefix
+# Subtest: existing signer is called once only inside the remaining unsigned subset
+ok 7 - existing signer is called once only inside the remaining unsigned subset
   ---
-  duration_ms: 0.799902
+  duration_ms: 0.890926
   type: 'test'
   ...
 # Subtest: settled routes, wrong money, unknown sends, and Circle stay refused
 ok 8 - settled routes, wrong money, unknown sends, and Circle stay refused
   ---
-  duration_ms: 0.305666
+  duration_ms: 0.353232
   type: 'test'
   ...
 # Subtest: finite inputs match the deployed required validators
 ok 9 - finite inputs match the deployed required validators
   ---
-  duration_ms: 5.659324
+  duration_ms: 4.610416
   type: 'test'
   ...
 # Subtest: header recovery keeps the payable 402 and drops the 503 example
 ok 10 - header recovery keeps the payable 402 and drops the 503 example
   ---
-  duration_ms: 0.66164
+  duration_ms: 0.487806
   type: 'test'
   ...
 # Subtest: corrected policy locks the measured challenges and still refuses amount drift
 ok 11 - corrected policy locks the measured challenges and still refuses amount drift
   ---
-  duration_ms: 214.835359
+  duration_ms: 241.760309
   type: 'test'
   ...
 # Subtest: unsigned gateway challenge fails closed and URL recovery does not change the contract
 ok 12 - unsigned gateway challenge fails closed and URL recovery does not change the contract
   ---
-  duration_ms: 2.360607
+  duration_ms: 2.486882
   type: 'test'
   ...
-1..12
-# tests 12
+# Subtest: computes Morpho LTV, health, liquidation distance, and shocks from integer protocol values
+ok 13 - computes Morpho LTV, health, liquidation distance, and shocks from integer protocol values
+  ---
+  duration_ms: 1.725331
+  type: 'test'
+  ...
+# Subtest: returns an honest empty portfolio and rejects unsupported chains
+ok 14 - returns an honest empty portfolio and rejects unsupported chains
+  ---
+  duration_ms: 0.813533
+  type: 'test'
+  ...
+# Subtest: reports Morpho HTTP 400 and does not prepare a transaction
+ok 15 - reports Morpho HTTP 400 and does not prepare a transaction
+  ---
+  duration_ms: 0.23099
+  type: 'test'
+  ...
+# Subtest: fails closed on invalid addresses and upstream errors
+ok 16 - fails closed on invalid addresses and upstream errors
+  ---
+  duration_ms: 0.268627
+  type: 'test'
+  ...
+1..16
+# tests 16
 # suites 0
-# pass 12
+# pass 16
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 283.170824
+# duration_ms 313.111231

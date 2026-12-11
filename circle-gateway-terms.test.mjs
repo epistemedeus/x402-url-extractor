@@ -74,7 +74,7 @@ test("unsigned gateway challenge fails closed and URL recovery does not change t
   assert.equal(recovery.amountAtomic, "5000");
   assert.equal(recovery.payTo, PAY_TO);
   assert.equal(recovery.gatewayRefused, true);
-  assert.equal(recovery.finiteAtomic, "680000");
+  assert.equal(recovery.finiteAtomic, "100000");
   assert.equal(scopeFiniteRound().finiteSubset.some((row) => row.id.startsWith("gateway")), false);
   writeFileSync(new URL("./bazaar-finite-adapter/gateway-terms-evidence.json", import.meta.url), JSON.stringify({
     configured,

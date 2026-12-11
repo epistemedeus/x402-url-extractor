@@ -141,20 +141,25 @@ test("explicit useful subset stays inside 722000 and drops placeholders", () => 
   const scope = scopeFiniteRound();
   assert.equal(scope.routeCount, 16);
   assert.equal(scope.notYetSettledAtomic, "1392000");
-  assert.equal(scope.signerCount, 15);
-  assert.equal(scope.signerAtomic, "1387000");
-  assert.equal(scope.finiteCount, 9);
-  assert.equal(scope.finiteAtomic, "680000");
+  assert.equal(scope.signerCount, 8);
+  assert.equal(scope.signerAtomic, "807000");
+  assert.equal(scope.finiteCount, 2);
+  assert.equal(scope.finiteAtomic, "100000");
+  assert.equal(scope.paidOnceAtomic, "575000");
+  assert.equal(scope.readyForMain, false);
   assert.equal(BigInt(scope.finiteAtomic) <= BigInt(scope.balanceAtomic), true);
   assert.deepEqual(scope.finiteSubset.map((row) => row.id), [
-    "extract", "enrich", "scan", "schemaforge", "wallet-enrich",
-    "morpho-position", "opportunity-preflight", "agent-discoverability-audit", "careers-board",
+    "opportunity-preflight", "agent-discoverability-audit",
   ]);
+  assert.deepEqual(scope.receiveOnly.filter((row) => row.reason === "paid_once_receive_only").map((row) => row.id), [
+    "extract", "scan", "schemaforge", "enrich", "wallet-enrich", "morpho-position",
+  ]);
+  assert.equal(scope.receiveOnly.find((row) => row.id === "careers-board").reason, "source_failure_receive_only");
   assert.equal(scope.refused.map((row) => row.id).join(","), "gateway-payment-offer-preflight");
   const joined = scope.routes.map((row) => row.resource).join(" ");
   assert.equal(joined.includes("owner/name") || joined.includes("example-clinic.com") || joined.includes("example.com"), false);
   assert.equal(scope.finiteSubset.some((row) => SETTLED_PATHS.has(new URL(row.resource).pathname)), false);
-  assert.equal(plan().settledAtomic, "43000");
+  assert.equal(plan().settledAtomic, "618000");
   assert.equal(scope.balanceIsSettlement, false);
   assert.equal(scope.deployment, "008468c8-3ff3-437c-b95d-6fb18e71fa5f");
   assert.equal(scope.source, "9a8d817f1176d484233b77d03cd8e89362957b1f");
@@ -167,13 +172,28 @@ test("explicit useful subset stays inside 722000 and drops placeholders", () => 
   assert.equal(scope.finiteSubset.some((row) => row.resource.includes("/conformance/")), false);
 });
 
-test("existing signer is called once only inside the balance prefix", async () => {
+function opportunityHeld(overrides = {}) {
+  const row = UNPAID_ROUTES.find((item) => item.id === "opportunity-preflight");
+  return held({
+    requestUrl: row.resource,
+    expectedAmountAtomic: row.amountAtomic,
+    paymentRequired: {
+      ...challenge,
+      resource: { url: row.resource },
+      accepts: [{ ...challenge.accepts[0], amount: row.amountAtomic }],
+    },
+    ...overrides,
+  });
+}
+
+test("existing signer is called once only inside the remaining unsigned subset", async () => {
+  const row = UNPAID_ROUTES.find((item) => item.id === "opportunity-preflight");
   let calls = 0;
-  const ran = await execute(held({
+  const ran = await execute(opportunityHeld({
     runOwnerCanary: async ({ env }) => {
       calls += 1;
-      assert.equal(env.OWNER_CANARY_URL, UNPAID_ROUTES[0].resource);
-      assert.equal(env.OWNER_CANARY_EXPECTED_AMOUNT_ATOMIC, "5000");
+      assert.equal(env.OWNER_CANARY_URL, row.resource);
+      assert.equal(env.OWNER_CANARY_EXPECTED_AMOUNT_ATOMIC, "50000");
       return { paymentSigned: false, paymentSent: false };
     },
   }));
@@ -181,10 +201,11 @@ test("existing signer is called once only inside the balance prefix", async () =
   assert.equal(ran.result.paymentSigned, false);
   assert.equal(ran.replay, false);
   await assert.rejects(() => execute(held({
-    requestUrl: UNPAID_ROUTES.find((row) => row.id === "deep-audit").resource,
+    requestUrl: UNPAID_ROUTES.find((item) => item.id === "deep-audit").resource,
     expectedAmountAtomic: "250000",
   })), /outside_finite_subset/);
-  await assert.rejects(() => execute(held()), /existing_signer_required/);
+  await assert.rejects(() => execute(held()), /outside_finite_subset/);
+  await assert.rejects(() => execute(opportunityHeld()), /existing_signer_required/);
 });
 
 test("settled routes, wrong money, unknown sends, and Circle stay refused", () => {
@@ -193,14 +214,25 @@ test("settled routes, wrong money, unknown sends, and Circle stay refused", () =
     requestUrl: readUrl,
     paymentRequired: { ...challenge, resource: { url: readUrl } },
   })), /settled_route_unpaid/);
+  const extractUrl = UNPAID_ROUTES.find((row) => row.id === "extract").resource;
   assert.throws(() => authorizeFiniteCall(held({
+    requestUrl: extractUrl,
+    paymentRequired: { ...challenge, resource: { url: extractUrl } },
+  })), /settled_route_unpaid/);
+  const careersUrl = UNPAID_ROUTES.find((row) => row.id === "careers-board").resource;
+  assert.throws(() => authorizeFiniteCall(held({
+    requestUrl: careersUrl,
+    expectedAmountAtomic: "5000",
+    paymentRequired: { ...challenge, resource: { url: careersUrl } },
+  })), /receive_only_source_failure/);
+  assert.throws(() => authorizeFiniteCall(opportunityHeld({
     paymentRequired: {
-      ...challenge,
-      accepts: [{ ...challenge.accepts[0], payTo: "0x0000000000000000000000000000000000000001" }],
+      ...opportunityHeld().paymentRequired,
+      accepts: [{ ...opportunityHeld().paymentRequired.accepts[0], payTo: "0x0000000000000000000000000000000000000001" }],
     },
   })), /finite_route_offer_destination/);
-  assert.throws(() => authorizeFiniteCall(held({ expectedAmountAtomic: "1" })), /finite_route_amount_drift/);
-  assert.throws(() => authorizeFiniteCall(held({
+  assert.throws(() => authorizeFiniteCall(opportunityHeld({ expectedAmountAtomic: "1" })), /finite_route_amount_drift/);
+  assert.throws(() => authorizeFiniteCall(opportunityHeld({
     outstandingUnknownSends: [{ state: "settlement_unknown", schemaVersion: "samedaydesk.owner-canary-send.v1" }],
   })), /unknown_send_receive_only/);
   assert.throws(() => selectFiniteRoute({
@@ -263,6 +295,8 @@ test("corrected policy locks the measured challenges and still refuses amount dr
       "bare-distribution-agent-discoverability-audit.json",
       "bare-commerce-settlement-proof.json",
       "exact-chain-solana-transaction-receipt.json",
+      "live-work-opportunity-preflight.json",
+      "live-distribution-agent-discoverability-audit.json",
     ];
     for (const name of names) {
       const pr = JSON.parse(readFileSync(new URL(name, root), "utf8"));
@@ -294,6 +328,27 @@ test("corrected policy locks the measured challenges and still refuses amount dr
       expectedRecipient: gateway.accepts[0].payTo,
       expectedTimeoutSeconds: gateway.accepts[0].maxTimeoutSeconds,
     }), /absolute URL/);
+    const liveOpportunity = JSON.parse(readFileSync(new URL("live-work-opportunity-preflight.json", root), "utf8"));
+    const driftedHost = structuredClone(liveOpportunity);
+    driftedHost.resource.url = liveOpportunity.resource.url.replace("https://agents.samedaydesk.com", "https://evil.example");
+    assert.throws(() => lockOwnerCanaryChallenge({
+      paymentRequired: driftedHost,
+      target: driftedHost.resource.url,
+      expectedAsset: liveOpportunity.accepts[0].asset,
+      expectedAmountAtomic: String(liveOpportunity.accepts[0].amount),
+      expectedRecipient: liveOpportunity.accepts[0].payTo,
+      expectedTimeoutSeconds: liveOpportunity.accepts[0].maxTimeoutSeconds,
+    }), /owned internal-token origin/);
+    const driftedDomain = structuredClone(liveOpportunity);
+    driftedDomain.accepts = [{ ...liveOpportunity.accepts[0], extra: { ...liveOpportunity.accepts[0].extra, name: "GatewayWalletBatched" } }];
+    assert.throws(() => lockOwnerCanaryChallenge({
+      paymentRequired: driftedDomain,
+      target: liveOpportunity.resource.url,
+      expectedAsset: liveOpportunity.accepts[0].asset,
+      expectedAmountAtomic: String(liveOpportunity.accepts[0].amount),
+      expectedRecipient: liveOpportunity.accepts[0].payTo,
+      expectedTimeoutSeconds: liveOpportunity.accepts[0].maxTimeoutSeconds,
+    }), /EIP-712 domain drifted/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
