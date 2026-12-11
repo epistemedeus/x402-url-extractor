@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
@@ -15,6 +16,7 @@ import {
   loadWellKnownSkills,
 } from "./well-known-skills.mjs";
 import { renderFreePageCompareSkillAppendix } from "./page-change-free-surface.mjs";
+import { PUBLIC_PAGE_MARKDOWN_SHA256, loadPublicPageMarkdownSkill } from "./public-page-markdown-skill.mjs";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_URL = "https://agents.samedaydesk.com";
@@ -162,7 +164,8 @@ test("mounted index and SKILL.md match current portable skill source", { timeout
   const source = loadWellKnownSkills();
   assert.deepEqual(index.skills.slice(0, source.length).map((skill) => skill.name), [...WELL_KNOWN_SKILL_NAMES]);
   assert.equal(index.skills[source.length]?.name, "route-lock-receipt");
-  assert.equal(index.skills.length, source.length + 1);
+  assert.equal(index.skills[source.length + 1]?.name, "public-page-markdown");
+  assert.equal(index.skills.length, source.length + 2);
   for (const [i, skill] of source.entries()) {
     assert.equal(index.skills[i].description, skill.description);
     assert.deepEqual(index.skills[i].files, ["SKILL.md"]);
@@ -183,6 +186,22 @@ test("mounted index and SKILL.md match current portable skill source", { timeout
   const redirected = await fetch(`${merchant.base}/.well-known/skills`, { redirect: "manual" });
   assert.equal(redirected.status, 302);
   assert.equal(redirected.headers.get("location"), `${PUBLIC_URL}${WELL_KNOWN_SKILLS_INDEX_PATH}`);
+
+  const pageMarkdown = index.skills.find((skill) => skill.name === "public-page-markdown");
+  const pinned = loadPublicPageMarkdownSkill();
+  assert.equal(pageMarkdown.description, pinned.description);
+  assert.deepEqual(pageMarkdown.files, ["SKILL.md"]);
+  assert.equal(pageMarkdown.source, undefined);
+  const pageMarkdownBody = await fetch(`${merchant.base}/.well-known/skills/public-page-markdown/SKILL.md`);
+  assert.equal(pageMarkdownBody.status, 200);
+  assert.equal(pageMarkdownBody.headers.get("content-type"), "text/markdown; charset=utf-8");
+  const pageMarkdownText = await pageMarkdownBody.text();
+  assert.equal(pageMarkdownText, pinned.markdown);
+  assert.equal(pageMarkdownText.includes("\u2014"), false);
+  assert.equal(createHash("sha256").update(pageMarkdownText).digest("hex"), PUBLIC_PAGE_MARKDOWN_SHA256);
+  const pageRedirect = await fetch(`${merchant.base}/.well-known/skills/public-page-markdown`, { redirect: "manual" });
+  assert.equal(pageRedirect.status, 302);
+  assert.equal(pageRedirect.headers.get("location"), `${PUBLIC_URL}/.well-known/skills/public-page-markdown/SKILL.md`);
 
   const acquired = index.skills.find((skill) => skill.name === "route-lock-receipt");
   assert.equal(acquired.files.length, 14);
