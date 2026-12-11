@@ -90,7 +90,11 @@ settlement proof, and AI-search readiness audits.
 - Smithery: https://smithery.ai/servers/epistemedeus/x402-data-gateway
 - Remote MCP: https://agents.samedaydesk.com/mcp
 - Compact 3-tool MCP: https://agents.samedaydesk.com/mcp/compact (`search_endpoints`, `describe_endpoint`, `call_endpoint`)
+
+  [![MCP Tool Budget](https://api.neomorphic.io/api/lab/v1/mcp-budget-badge.svg?url=https%3A%2F%2Fagents.samedaydesk.com%2Fmcp%2Fcompact)](https://api.neomorphic.io/api/lab/v1/mcp-budget?url=https%3A%2F%2Fagents.samedaydesk.com%2Fmcp%2Fcompact)
+
 - Keyless Markdown prefix: https://agents.samedaydesk.com/md/<url> (for example https://agents.samedaydesk.com/md/https://example.com)
+- public-page-markdown skill: https://agents.samedaydesk.com/.well-known/skills/public-page-markdown/SKILL.md
 - Agent Plugins 1.0 local package: [`plugins/samedaydesk-x402`](plugins/samedaydesk-x402) (not marketplace-listed)
 - Claude Code marketplace: [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) plus [`plugins/samedaydesk-extract`](plugins/samedaydesk-extract) (`samedaydesk-extract@samedaydesk-claude`; not an Anthropic official directory listing)
 - Goose native config: [`goose/`](goose/) (YAML, session flag, and deeplink; not a Goose installer)
@@ -1187,8 +1191,10 @@ HERMES_HOME="$HERMES_HOME" HERMES_AGENT_SRC=/path/to/NousResearch/hermes-agent \
   python3 hermes/check-isolated-loader.py
 ```
 
-The merchant also serves the three portable skills at the official
-well-known index `/.well-known/skills/index.json`. After deploy:
+The merchant serves `web-extract`, `page-change`, `explicit-record`,
+`route-lock-receipt`, and `public-page-markdown` at the official
+well-known index `/.well-known/skills/index.json`. `public-page-markdown`
+is one free `GET /md/<url>` with header `X-Agent-Ref`. After deploy:
 
 ```bash
 export HERMES_HOME="$(mktemp -d "${TMPDIR:-/tmp}/samedaydesk-hermes.XXXXXX")"

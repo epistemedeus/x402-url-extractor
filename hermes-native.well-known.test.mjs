@@ -82,10 +82,9 @@ test("official well-known adapter against live HTTPS records undeployed index, n
       const names = [...receipt.search_names].sort();
       const base = ["explicit-record", "page-change", "web-extract"];
       assert.deepEqual(names.filter((name) => base.includes(name)), base);
-      assert.deepEqual(
-        names.filter((name) => !base.includes(name)),
-        names.includes("route-lock-receipt") ? ["route-lock-receipt"] : [],
-      );
+      const extras = names.filter((name) => !base.includes(name));
+      const allowedExtras = ["public-page-markdown", "route-lock-receipt"];
+      assert.deepEqual(extras, allowedExtras.filter((name) => extras.includes(name)));
       assert.equal(receipt.installed, true);
       assert.equal(receipt.boundary, null);
     } else {

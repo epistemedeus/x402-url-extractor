@@ -120,17 +120,19 @@ function publicIndexSkill(skill) {
   return entry;
 }
 
-export function buildWellKnownSkillsIndex(skills = loadWellKnownSkills(), extraIndexSkills = []) {
-  return {
-    skills: [
-      ...skills.map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        files: [...skill.files],
-      })),
-      ...extraIndexSkills.map((skill) => publicIndexSkill(skill)),
-    ],
-  };
+export function buildWellKnownSkillsIndex(skills = loadWellKnownSkills(), extraIndexSkills = [], trailingSkills = []) {
+  const entries = [
+    ...skills.map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      files: [...skill.files],
+    })),
+    ...extraIndexSkills.map((skill) => publicIndexSkill(skill)),
+    ...trailingSkills.map((skill) => publicIndexSkill(skill)),
+  ];
+  const names = entries.map((skill) => skill.name);
+  if (new Set(names).size !== names.length) fail(`duplicate skill name: ${names.join(",")}`);
+  return { skills: entries };
 }
 
 export function canonicalWellKnownSkillsOrigin(publicUrl) {
@@ -143,8 +145,8 @@ export function canonicalWellKnownSkillsIndexUrl(publicUrl) {
   return `${canonicalWellKnownSkillsOrigin(publicUrl)}${WELL_KNOWN_SKILLS_INDEX_PATH}`;
 }
 
-export function canonicalWellKnownSkillUrl(publicUrl, name) {
-  if (!WELL_KNOWN_SKILL_NAMES.includes(name)) fail(`unknown skill: ${name}`);
+export function canonicalWellKnownSkillUrl(publicUrl, name, servedNames = WELL_KNOWN_SKILL_NAMES) {
+  if (!servedNames.includes(name)) fail(`unknown skill: ${name}`);
   return `${canonicalWellKnownSkillsOrigin(publicUrl)}${WELL_KNOWN_SKILLS_BASE}/${name}/${WELL_KNOWN_SKILL_FILE}`;
 }
 
@@ -153,13 +155,13 @@ export function isWellKnownSkillsPath(pathname) {
   return path === WELL_KNOWN_SKILLS_BASE || path.startsWith(`${WELL_KNOWN_SKILLS_BASE}/`);
 }
 
-export function resolveWellKnownSkillsPath(pathname) {
+export function resolveWellKnownSkillsPath(pathname, servedNames = WELL_KNOWN_SKILL_NAMES) {
   const path = String(pathname || "").split("?", 1)[0] || "";
   if (path === WELL_KNOWN_SKILLS_BASE || path === `${WELL_KNOWN_SKILLS_BASE}/`) {
     return { kind: "redirect-index" };
   }
   if (path === WELL_KNOWN_SKILLS_INDEX_PATH) return { kind: "index" };
-  for (const name of WELL_KNOWN_SKILL_NAMES) {
+  for (const name of servedNames) {
     if (path === `${WELL_KNOWN_SKILLS_BASE}/${name}`) {
       return { kind: "redirect-skill", name };
     }
@@ -195,10 +197,15 @@ export function handleWellKnownSkillsRequest(req, res, {
   publicUrl,
   skills = loadWellKnownSkills(),
   extraIndexSkills = [],
+  trailingSkills = [],
   renderSkillMarkdown = (skill) => skill.markdown,
 } = {}) {
   const method = String(req.method || "GET").toUpperCase();
   const origin = canonicalWellKnownSkillsOrigin(publicUrl);
+  const servedNames = [
+    ...skills.map((skill) => skill.name),
+    ...trailingSkills.map((skill) => skill.name),
+  ];
   const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
@@ -206,7 +213,7 @@ export function handleWellKnownSkillsRequest(req, res, {
     "Cache-Control": WELL_KNOWN_SKILLS_CACHE_CONTROL,
   };
 
-  const resolved = resolveWellKnownSkillsPath(req.path);
+  const resolved = resolveWellKnownSkillsPath(req.path, servedNames);
   if (resolved.kind === "not-found") {
     const body = JSON.stringify({ error: "Not found" });
     return send(res, {
@@ -244,12 +251,12 @@ export function handleWellKnownSkillsRequest(req, res, {
   }
   if (resolved.kind === "redirect-skill") {
     return res.status(302).set({
-      Location: canonicalWellKnownSkillUrl(publicUrl, resolved.name),
+      Location: canonicalWellKnownSkillUrl(publicUrl, resolved.name, servedNames),
       "Cache-Control": WELL_KNOWN_SKILLS_CACHE_CONTROL,
     }).end();
   }
   if (resolved.kind === "index") {
-    const body = `${JSON.stringify(buildWellKnownSkillsIndex(skills, extraIndexSkills), null, 2)}\n`;
+    const body = `${JSON.stringify(buildWellKnownSkillsIndex(skills, extraIndexSkills, trailingSkills), null, 2)}\n`;
     return send(res, {
       status: 200,
       headers: skillsHeaders(INDEX_CONTENT_TYPE, canonicalWellKnownSkillsIndexUrl(publicUrl)),
@@ -258,7 +265,7 @@ export function handleWellKnownSkillsRequest(req, res, {
     });
   }
   if (resolved.kind === "skill-md") {
-    const skill = skills.find((entry) => entry.name === resolved.name);
+    const skill = [...skills, ...trailingSkills].find((entry) => entry.name === resolved.name);
     if (!skill) {
       const body = JSON.stringify({ error: "Not found" });
       return send(res, {
@@ -270,7 +277,7 @@ export function handleWellKnownSkillsRequest(req, res, {
     }
     return send(res, {
       status: 200,
-      headers: skillsHeaders(SKILL_CONTENT_TYPE, canonicalWellKnownSkillUrl(publicUrl, resolved.name)),
+      headers: skillsHeaders(SKILL_CONTENT_TYPE, canonicalWellKnownSkillUrl(publicUrl, resolved.name, servedNames)),
       body: renderSkillMarkdown(skill),
       method,
     });
@@ -283,16 +290,27 @@ export function mountWellKnownSkills(app, {
   publicUrl,
   skillsRoot = DEFAULT_SKILLS_ROOT,
   extraIndexSkills = [],
+  trailingSkills = [],
   renderSkillMarkdown,
 } = {}) {
   const skills = loadWellKnownSkills(skillsRoot);
   const handler = (req, res, next) => {
     if (!isWellKnownSkillsPath(req.path)) return next();
-    return handleWellKnownSkillsRequest(req, res, { publicUrl, skills, extraIndexSkills, renderSkillMarkdown });
+    return handleWellKnownSkillsRequest(req, res, {
+      publicUrl,
+      skills,
+      extraIndexSkills,
+      trailingSkills,
+      renderSkillMarkdown,
+    });
   };
   app.use(handler);
   return {
-    index: buildWellKnownSkillsIndex(skills),
-    names: skills.map((skill) => skill.name),
+    index: buildWellKnownSkillsIndex(skills, extraIndexSkills, trailingSkills),
+    names: [
+      ...skills.map((skill) => skill.name),
+      ...extraIndexSkills.map((skill) => skill.name),
+      ...trailingSkills.map((skill) => skill.name),
+    ],
   };
 }

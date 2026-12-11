@@ -1,0 +1,10 @@
+{
+  "schema": "samedaydesk.public-page-markdown.pins.v1",
+  "skill": "public-page-markdown",
+  "license": "MIT",
+  "publicSourceCommit": "22b03cb86ab49d92ed9cf8d2b1a148c624c6274f",
+  "originSkill": "https://github.com/epistemedeus/x402-data-gateway-skills/blob/22b03cb86ab49d92ed9cf8d2b1a148c624c6274f/skills/public-page-markdown/SKILL.md",
+  "files": {
+    "SKILL.md": "e1e0c6176760d50d94a07f0abf07fc8fdb530788f87787a255f4102a5f385fcd"
+  }
+}

@@ -375,6 +375,7 @@ import {
   WELL_KNOWN_SKILLS_INDEX_PATH,
   mountWellKnownSkills,
 } from "./well-known-skills.mjs";
+import { loadPublicPageMarkdownSkill } from "./public-page-markdown-skill.mjs";
 import { activeNoHumansClaimProof } from "./nohumans-claim-proof.mjs";
 import {
   acquisitionIndexSkill,
@@ -1975,6 +1976,7 @@ mountMachineAcquisition(app, { publicUrl: PUBLIC_URL });
 mountWellKnownSkills(app, {
   publicUrl: PUBLIC_URL,
   extraIndexSkills: [acquisitionIndexSkill({ recipient: PAY_TO })],
+  trailingSkills: [loadPublicPageMarkdownSkill()],
   renderSkillMarkdown: (skill) => skill.name === "page-change"
     ? `${skill.markdown}${renderFreePageCompareSkillAppendix(PUBLIC_URL)}`
     : skill.markdown,
