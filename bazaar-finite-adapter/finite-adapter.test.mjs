@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { assertPublicHttpUrl } from "../extract-batch-c1/url-guard.mjs";
 import { admitIndexingEcho, authorizeFiniteCall, readExtensionResponses, recoverHeaderChallenge, recoverUnknownSend, selectFiniteRoute, SETTLED_PATHS } from "./finite-adapter.mjs";
 import { SOURCE_FACT, UNPAID_ROUTES, execute, plan, scopeFiniteRound } from "./checklist.mjs";
 import { beginOwnerCanaryAttempt, recordOwnerCanarySend } from "./owner-canary-attempt.mjs";
@@ -136,25 +137,25 @@ function held(overrides = {}) {
   };
 }
 
-test("sixteen-route scope keeps 722000 as balance and stops before deep-audit", () => {
+test("explicit useful subset stays inside 722000 and drops placeholders", () => {
   const scope = scopeFiniteRound();
   assert.equal(scope.routeCount, 16);
   assert.equal(scope.notYetSettledAtomic, "1392000");
   assert.equal(scope.signerCount, 15);
   assert.equal(scope.signerAtomic, "1387000");
-  assert.equal(scope.balanceCount, 5);
-  assert.equal(scope.balanceAtomicScope, "555000");
-  assert.equal(scope.balanceAtomic, "722000");
-  assert.equal(scope.balanceIsSettlement, false);
-  assert.equal(scope.ethAtomic, "0");
-  assert.equal(scope.unresolvedSends, 0);
-  assert.equal(scope.deployment, "7e8271a4");
-  assert.equal(scope.source, "0217bd22e9283b14722594faae102c44cd754aee");
-  assert.deepEqual(scope.balanceScope.map((row) => row.id), ["extract", "scan", "schemaforge", "enrich", "wallet-enrich"]);
+  assert.equal(scope.finiteCount, 9);
+  assert.equal(scope.finiteAtomic, "680000");
+  assert.equal(BigInt(scope.finiteAtomic) <= BigInt(scope.balanceAtomic), true);
+  assert.deepEqual(scope.finiteSubset.map((row) => row.id), [
+    "extract", "enrich", "scan", "schemaforge", "wallet-enrich",
+    "morpho-position", "opportunity-preflight", "agent-discoverability-audit", "careers-board",
+  ]);
   assert.equal(scope.refused.map((row) => row.id).join(","), "gateway-payment-offer-preflight");
+  const joined = scope.routes.map((row) => row.resource).join(" ");
+  assert.equal(joined.includes("owner/name") || joined.includes("example-clinic.com") || joined.includes("example.com"), false);
+  assert.equal(scope.finiteSubset.some((row) => SETTLED_PATHS.has(new URL(row.resource).pathname)), false);
   assert.equal(plan().settledAtomic, "43000");
-  assert.equal(scope.balanceScope.some((row) => SETTLED_PATHS.has(new URL(row.resource).pathname)), false);
-  assert.equal(BigInt(scope.notYetSettledAtomic) + 43000n === 722000n, false);
+  assert.equal(scope.balanceIsSettlement, false);
 });
 
 test("existing signer is called once only inside the balance prefix", async () => {
@@ -173,7 +174,7 @@ test("existing signer is called once only inside the balance prefix", async () =
   await assert.rejects(() => execute(held({
     requestUrl: UNPAID_ROUTES.find((row) => row.id === "deep-audit").resource,
     expectedAmountAtomic: "250000",
-  })), /outside_balance_scope/);
+  })), /outside_finite_subset/);
   await assert.rejects(() => execute(held()), /existing_signer_required/);
 });
 
@@ -202,6 +203,31 @@ test("settled routes, wrong money, unknown sends, and Circle stay refused", () =
       accepts: [{ ...challenge.accepts[0], extra: { name: "GatewayWalletBatched", version: "1" }, maxTimeoutSeconds: 300 }],
     },
   }), /finite_route_eip712_domain/);
+});
+
+function parseRepoFromDeployedSource(input) {
+  const source = readFileSync(new URL("../scan.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("export function parseRepo");
+  const end = source.indexOf("\nasync function gh");
+  return new Function(`${source.slice(start, end).replace("export function parseRepo", "function parseRepo")}\nreturn parseRepo;`)()(input);
+}
+
+test("finite inputs match the deployed required validators", () => {
+  const byId = Object.fromEntries(UNPAID_ROUTES.map((row) => [row.id, row]));
+  assert.equal(assertPublicHttpUrl("https://samedaydesk.com").protocol, "https:");
+  assert.equal(assertPublicHttpUrl("https://stripe.com").hostname, "stripe.com");
+  assert.equal(assertPublicHttpUrl("https://refineaesthetics.com").protocol, "https:");
+  assert.deepEqual(parseRepoFromDeployedSource("epistemedeus/x402-url-extractor"), {
+    owner: "epistemedeus", repo: "x402-url-extractor", ref: null,
+  });
+  assert.equal(byId.extract.required.join(","), "url");
+  assert.equal(byId.enrich.required.join(","), "domain");
+  assert.equal(byId.scan.required.join(","), "repo");
+  assert.equal(byId.schemaforge.required.join(","), "site");
+  assert.match(byId.extract.resource, /url=https%3A%2F%2Fsamedaydesk\.com$/);
+  assert.match(byId.enrich.resource, /domain=stripe\.com$/);
+  assert.match(byId.scan.resource, /repo=epistemedeus%2Fx402-url-extractor$/);
+  assert.match(byId.schemaforge.resource, /site=https%3A%2F%2Frefineaesthetics\.com/);
 });
 
 test("header recovery keeps the payable 402 and drops the 503 example", () => {

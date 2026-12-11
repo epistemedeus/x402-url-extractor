@@ -35,49 +35,77 @@ const common = {
   facilitator: FACILITATOR,
 };
 
-/** Manifest order of the 16 paid GETs with no receipt in the seven-route round. */
+/**
+ * Sixteen paid GETs with no receipt in the settled seven. Resources are the
+ * deployed validator's required query, not catalog placeholders.
+ * extract requires url (assertPublicHttpUrl). enrich requires domain or url
+ * (public origin). scan requires repo (parseRepo). schemaforge requires site.
+ */
 export const UNPAID_ROUTES = Object.freeze([
-  { id: "extract", amountAtomic: "5000", signer: "admit", resource: "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fexample.com" },
-  { id: "scan", amountAtomic: "200000", signer: "admit", resource: "https://agents.samedaydesk.com/scan?repo=owner%2Fname" },
-  { id: "schemaforge", amountAtomic: "250000", signer: "admit", resource: "https://agents.samedaydesk.com/schemaforge?city=Austin&site=https%3A%2F%2Fexample-clinic.com&vertical=med-spas" },
-  { id: "enrich", amountAtomic: "50000", signer: "admit", resource: "https://agents.samedaydesk.com/enrich?domain=stripe.com" },
-  { id: "wallet-enrich", amountAtomic: "50000", signer: "admit", resource: "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
-  { id: "deep-audit", amountAtomic: "250000", signer: "admit", resource: "https://agents.samedaydesk.com/deep-audit?city=San+Francisco&domain=stripe.com&vertical=fintech" },
-  { id: "morpho-position", amountAtomic: "20000", signer: "admit", resource: "https://agents.samedaydesk.com/defi/morpho-position?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&shocks=-10%2C-20%2C-30" },
-  { id: "morpho-protection", amountAtomic: "100000", signer: "admit", resource: "https://agents.samedaydesk.com/defi/morpho-protection?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&executionBufferBps=25&protectAgainstShockPct=-10&targetHealthFactor=1.25" },
-  { id: "morpho-market-underwrite", amountAtomic: "250000", signer: "admit", resource: "https://agents.samedaydesk.com/defi/morpho-market-underwrite?marketId=0xbd9754505799c229af1b85a02e4f5cda74603411ba7edb585025eefd7ef9e5f4" },
-  { id: "morpho-preliquidation-replay", amountAtomic: "100000", signer: "admit", resource: "https://agents.samedaydesk.com/defi/morpho-preliquidation-replay?transactionHash=0xa8d73ec64db7a9e801ab78956133db0799e54e1a9c4a58231cd31ec3b90d9dc6" },
-  { id: "opportunity-preflight", amountAtomic: "50000", signer: "admit", resource: "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4" },
-  { id: "agent-discoverability-audit", amountAtomic: "50000", signer: "admit", resource: "https://agents.samedaydesk.com/distribution/agent-discoverability-audit" },
-  { id: "settlement-proof", amountAtomic: "5000", signer: "admit", resource: "https://agents.samedaydesk.com/commerce/settlement-proof" },
-  { id: "solana-transaction-receipt", amountAtomic: "2000", signer: "admit", resource: "https://agents.samedaydesk.com/chain/solana-transaction-receipt?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&signature=3CjY38avdggKZbKfu2BmFYN4MUTiiNX27c8dHzPW79PrAx3huB9Pa6AfwW6sT4biax3y22z8toyLzmjtCc2QGNZn" },
-  { id: "careers-board", amountAtomic: "5000", signer: "admit", resource: "https://agents.samedaydesk.com/data/careers-board?board=acxiom" },
-  { id: "gateway-payment-offer-preflight", amountAtomic: "5000", signer: "refuse", reason: "circle_domain_relative_resource", resource: "https://agents.samedaydesk.com/gateway/commerce/payment-offer-preflight" },
-].map((row) => Object.freeze({ ...common, ...row })));
+  { id: "extract", amountAtomic: "5000", signer: "admit", required: ["url"], resource: "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com" },
+  { id: "scan", amountAtomic: "200000", signer: "admit", required: ["repo"], resource: "https://agents.samedaydesk.com/scan?repo=epistemedeus%2Fx402-url-extractor" },
+  { id: "schemaforge", amountAtomic: "250000", signer: "admit", required: ["site"], resource: "https://agents.samedaydesk.com/schemaforge?site=https%3A%2F%2Frefineaesthetics.com&vertical=med-spas&city=Austin" },
+  { id: "enrich", amountAtomic: "50000", signer: "admit", required: ["domain"], resource: "https://agents.samedaydesk.com/enrich?domain=stripe.com" },
+  { id: "wallet-enrich", amountAtomic: "50000", signer: "admit", required: ["address"], resource: "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+  { id: "deep-audit", amountAtomic: "250000", signer: "admit", required: ["domain"], finite: false, reason: "exceeds_balance_after_explicit_subset", resource: "https://agents.samedaydesk.com/deep-audit?city=San+Francisco&domain=stripe.com&vertical=fintech" },
+  { id: "morpho-position", amountAtomic: "20000", signer: "admit", required: ["address"], resource: "https://agents.samedaydesk.com/defi/morpho-position?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&shocks=-10%2C-20%2C-30" },
+  { id: "morpho-protection", amountAtomic: "100000", signer: "admit", required: ["address"], finite: false, reason: "exceeds_balance_after_explicit_subset", resource: "https://agents.samedaydesk.com/defi/morpho-protection?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&executionBufferBps=25&protectAgainstShockPct=-10&targetHealthFactor=1.25" },
+  { id: "morpho-market-underwrite", amountAtomic: "250000", signer: "admit", required: ["marketId"], finite: false, reason: "exceeds_balance_after_explicit_subset", resource: "https://agents.samedaydesk.com/defi/morpho-market-underwrite?marketId=0xbd9754505799c229af1b85a02e4f5cda74603411ba7edb585025eefd7ef9e5f4" },
+  { id: "morpho-preliquidation-replay", amountAtomic: "100000", signer: "admit", required: ["transactionHash"], finite: false, reason: "exceeds_balance_after_explicit_subset", resource: "https://agents.samedaydesk.com/defi/morpho-preliquidation-replay?transactionHash=0xa8d73ec64db7a9e801ab78956133db0799e54e1a9c4a58231cd31ec3b90d9dc6" },
+  { id: "opportunity-preflight", amountAtomic: "50000", signer: "admit", required: ["rewardUsd", "hours", "hourlyCostUsd"], resource: "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4" },
+  { id: "agent-discoverability-audit", amountAtomic: "50000", signer: "admit", required: ["origin", "intent"], resource: "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON" },
+  { id: "settlement-proof", amountAtomic: "5000", signer: "admit", required: ["transactionHash", "recipient", "amountAtomic"], finite: false, reason: "required_query_exceeds_payment_header", resource: "https://agents.samedaydesk.com/commerce/settlement-proof" },
+  { id: "solana-transaction-receipt", amountAtomic: "2000", signer: "admit", required: ["signature"], finite: false, reason: "signature_not_a_verified_public_transaction", resource: "https://agents.samedaydesk.com/chain/solana-transaction-receipt?mint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&signature=3CjY38avdggKZbKfu2BmFYN4MUTiiNX27c8dHzPW79PrAx3huB9Pa6AfwW6sT4biax3y22z8toyLzmjtCc2QGNZn" },
+  { id: "careers-board", amountAtomic: "5000", signer: "admit", required: ["board"], resource: "https://agents.samedaydesk.com/data/careers-board?board=acxiom" },
+  { id: "gateway-payment-offer-preflight", amountAtomic: "5000", signer: "refuse", reason: "circle_domain", resource: "https://agents.samedaydesk.com/gateway/commerce/payment-offer-preflight" },
+].map((row) => Object.freeze({ ...common, finite: row.finite !== false && row.signer === "admit", ...row })));
+
+/** Explicit useful calls. Not manifest order. Sum must stay within the balance. */
+export const USEFUL_FINITE_IDS = Object.freeze([
+  "extract",
+  "enrich",
+  "scan",
+  "schemaforge",
+  "wallet-enrich",
+  "morpho-position",
+  "opportunity-preflight",
+  "agent-discoverability-audit",
+  "careers-board",
+]);
 
 export function atomicSum(rows) {
   return rows.reduce((sum, row) => sum + BigInt(row.amountAtomic), 0n).toString();
 }
 
+const SETTLED_PATHS = new Set([
+  "/commerce/payment-offer-preflight",
+  "/commerce/seller-integrity-audit",
+  "/chain/transaction-receipt",
+  "/commerce/contract-qualified-search",
+  "/distribution/agent-surface-budget-audit",
+  "/read",
+  "/commerce/ein-intake-precheck",
+]);
+
 /**
- * Ordered prefix. The next signer-admitted amount that does not fit stops the
- * round. Later smaller routes are not pulled forward. Gateway is never a call.
+ * Explicit useful subset. Gateway and the seven settled routes are absent.
+ * The sum is checked against the balance. Order is not a spending rule.
  */
 export function scopeFiniteRound(fact = SOURCE_FACT) {
   if (fact.balanceIsSettlement !== false) throw new Error("balance_is_not_a_settlement");
   if (fact.unresolvedSends !== 0) throw new Error("unresolved_sends_present");
   if (fact.facilitator !== "cdp") throw new Error("facilitator_not_cdp");
+  if (UNPAID_ROUTES.length !== 16) throw new Error("unpaid_route_count");
   const signerScope = UNPAID_ROUTES.filter((row) => row.signer === "admit");
   const refused = UNPAID_ROUTES.filter((row) => row.signer !== "admit");
-  const balance = BigInt(fact.balanceAtomic);
-  const balanceScope = [];
-  let spent = 0n;
-  for (const row of signerScope) {
-    const amount = BigInt(row.amountAtomic);
-    if (spent + amount > balance) break;
-    balanceScope.push(row);
-    spent += amount;
-  }
+  const finiteSubset = USEFUL_FINITE_IDS.map((id) => {
+    const row = UNPAID_ROUTES.find((item) => item.id === id);
+    if (!row || row.signer !== "admit" || row.finite !== true) throw new Error("finite_subset_route_missing");
+    if (SETTLED_PATHS.has(new URL(row.resource).pathname)) throw new Error("settled_route_unpaid");
+    return row;
+  });
+  const finiteAtomic = atomicSum(finiteSubset);
+  if (BigInt(finiteAtomic) > BigInt(fact.balanceAtomic)) throw new Error("finite_subset_exceeds_balance");
   return {
     deployment: fact.deployment,
     source: fact.source,
@@ -92,11 +120,11 @@ export function scopeFiniteRound(fact = SOURCE_FACT) {
     signerScope,
     signerCount: signerScope.length,
     signerAtomic: atomicSum(signerScope),
-    balanceScope,
-    balanceCount: balanceScope.length,
-    balanceAtomicScope: spent.toString(),
+    finiteSubset,
+    finiteCount: finiteSubset.length,
+    finiteAtomic,
     refused,
-    signatures: balanceScope.length,
+    signatures: finiteSubset.length,
     automaticReplay: false,
   };
 }
@@ -104,9 +132,9 @@ export function scopeFiniteRound(fact = SOURCE_FACT) {
 export function plan(fact = SOURCE_FACT) {
   const scope = scopeFiniteRound(fact);
   return {
-    calls: scope.balanceScope,
-    callCount: scope.balanceCount,
-    eligibleAtomic: scope.balanceAtomicScope,
+    calls: scope.finiteSubset,
+    callCount: scope.finiteCount,
+    eligibleAtomic: scope.finiteAtomic,
     signerAtomic: scope.signerAtomic,
     notYetSettledAtomic: scope.notYetSettledAtomic,
     settledAtomic: "43000",
@@ -117,8 +145,8 @@ export function plan(fact = SOURCE_FACT) {
 
 export async function execute(input) {
   const scope = scopeFiniteRound(input?.sourceFact || SOURCE_FACT);
-  const call = scope.balanceScope.find((row) => row.resource === input?.requestUrl);
-  if (!call) throw new Error("outside_balance_scope");
+  const call = scope.finiteSubset.find((row) => row.resource === input?.requestUrl);
+  if (!call) throw new Error("outside_finite_subset");
   if (call.amountAtomic !== String(input.expectedAmountAtomic)) throw new Error("finite_route_amount_drift");
   return executeFiniteCall(input);
 }

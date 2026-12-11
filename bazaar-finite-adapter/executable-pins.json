@@ -5,8 +5,8 @@
   "topUp": false,
   "balanceAtomic": "722000",
   "balanceIsSettlement": false,
-  "prefixAtomic": "555000",
-  "remainingAfterPrefixAtomic": "167000",
+  "finiteAtomic": "680000",
+  "remainingAfterFiniteAtomic": "42000",
   "deployment": "7e8271a4",
   "source": "0217bd22e9283b14722594faae102c44cd754aee",
   "facilitator": "cdp",
@@ -35,9 +35,9 @@
   "adapter": [
     {
       "path": "checklist.mjs",
-      "bytes": 6720,
-      "sha256": "ad9faee9057b3cf66e07a1e09490633f85d420bfa0899f7501012a297d28e70d",
-      "gitBlob": "9788e12e96b5be08aca2a6528fdd80ce90abece5"
+      "bytes": 8779,
+      "sha256": "db9c257662f82d12591d9657e842f623cdd00b979559aba70ecdaa5cedd3ec6c",
+      "gitBlob": "bc9479c4f9010fb062c181b6f77ca738feb61322"
     },
     {
       "path": "finite-adapter.mjs",
@@ -47,9 +47,9 @@
     },
     {
       "path": "finite-adapter.test.mjs",
-      "bytes": 12149,
-      "sha256": "0d4f15318f9bd8c0e5fb357730735566002a467653b7a14b4a8ec57f48fb6713",
-      "gitBlob": "8a05dd8dd410702b7f7ccb4414f4130cfd846cfb"
+      "bytes": 13746,
+      "sha256": "299d65dcf2a7d21491046d7e1a9bdeaaf81530323578f2651c89ac1f69a00cdf",
+      "gitBlob": "2a67f292a9da4c5c28de8d208665a4a7155fe3f9"
     },
     {
       "path": "owner-canary-policy.mjs",
@@ -64,56 +64,15 @@
       "gitBlob": "fd4a29739d8cfe880ed5c317b0963e039f9ee105"
     }
   ],
-  "prefix": [
-    {
-      "id": "extract",
-      "amountAtomic": "5000",
-      "resource": "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fexample.com",
-      "bazaarQuery": { "url": "https://example.com" },
-      "challenge": "originals/challenges/exact-extract.json",
-      "bytes": 3122,
-      "sha256": "f89ace41168f8d24a382bb4b82d23450d8a763157b6400cfa45cdf209fd26a4f",
-      "gitBlob": "07e42efb72cf5ac8cfe6e48e11a5f91ba1810158"
-    },
-    {
-      "id": "scan",
-      "amountAtomic": "200000",
-      "resource": "https://agents.samedaydesk.com/scan?repo=owner%2Fname",
-      "bazaarQuery": { "repo": "owner/name" },
-      "challenge": "originals/challenges/exact-scan.json",
-      "bytes": 3455,
-      "sha256": "ede125005e6b835cabd26d30a01db5a03448f441bc45a46a181c10636aa3b2a4",
-      "gitBlob": "429c4cc93c066a0e6bd06c21d97fa15bc6d81f18"
-    },
-    {
-      "id": "schemaforge",
-      "amountAtomic": "250000",
-      "resource": "https://agents.samedaydesk.com/schemaforge?city=Austin&site=https%3A%2F%2Fexample-clinic.com&vertical=med-spas",
-      "bazaarQuery": { "site": "https://example-clinic.com", "vertical": "med-spas", "city": "Austin" },
-      "challenge": "originals/challenges/exact-schemaforge.json",
-      "bytes": 3247,
-      "sha256": "3979a3a8f511f401d81822f564c40c1963ad374c0955461375c41c32f458519a",
-      "gitBlob": "48973f4422e53aa08e2c132468bccfb5fb1fa82f"
-    },
-    {
-      "id": "enrich",
-      "amountAtomic": "50000",
-      "resource": "https://agents.samedaydesk.com/enrich?domain=stripe.com",
-      "bazaarQuery": { "domain": "stripe.com" },
-      "challenge": "originals/challenges/exact-enrich.json",
-      "bytes": 3188,
-      "sha256": "a2e848e8da1a982e6b47dfba1cdac77a2468bc0381ace51cb820022c5ae13141",
-      "gitBlob": "11661741fe77f531136766710b784e315476f399"
-    },
-    {
-      "id": "wallet-enrich",
-      "amountAtomic": "50000",
-      "resource": "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-      "bazaarQuery": { "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
-      "challenge": "originals/challenges/exact-wallet-enrich.json",
-      "bytes": 3142,
-      "sha256": "95f1257612bef8fcab439352ac96cbae92a1592efd1d184a386dc2617e91fa91",
-      "gitBlob": "ba5e79dc341a28b68a02f8bcad17d4acd9ccd6ed"
-    }
+  "finiteSubset": [
+    { "id": "extract", "amountAtomic": "5000", "required": ["url"], "resource": "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com" },
+    { "id": "enrich", "amountAtomic": "50000", "required": ["domain"], "resource": "https://agents.samedaydesk.com/enrich?domain=stripe.com" },
+    { "id": "scan", "amountAtomic": "200000", "required": ["repo"], "resource": "https://agents.samedaydesk.com/scan?repo=epistemedeus%2Fx402-url-extractor" },
+    { "id": "schemaforge", "amountAtomic": "250000", "required": ["site"], "resource": "https://agents.samedaydesk.com/schemaforge?site=https%3A%2F%2Frefineaesthetics.com&vertical=med-spas&city=Austin" },
+    { "id": "wallet-enrich", "amountAtomic": "50000", "required": ["address"], "resource": "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+    { "id": "morpho-position", "amountAtomic": "20000", "required": ["address"], "resource": "https://agents.samedaydesk.com/defi/morpho-position?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&shocks=-10%2C-20%2C-30" },
+    { "id": "opportunity-preflight", "amountAtomic": "50000", "required": ["rewardUsd", "hours", "hourlyCostUsd"], "resource": "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4" },
+    { "id": "agent-discoverability-audit", "amountAtomic": "50000", "required": ["origin", "intent"], "resource": "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON" },
+    { "id": "careers-board", "amountAtomic": "5000", "required": ["board"], "resource": "https://agents.samedaydesk.com/data/careers-board?board=acxiom" }
   ]
 }

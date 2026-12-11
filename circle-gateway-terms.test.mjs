@@ -61,7 +61,7 @@ test("unsigned gateway challenge fails closed and URL recovery does not change t
     payTo: recoveredPayload.accepts[0].payTo,
     asset: recoveredPayload.accepts[0].asset,
     gatewayRefused: scopeFiniteRound().refused.some((row) => row.id === "gateway-payment-offer-preflight"),
-    prefixAtomic: scopeFiniteRound().balanceAtomicScope,
+    finiteAtomic: scopeFiniteRound().finiteAtomic,
   };
   assert.deepEqual(failure.incompatibilities, ["relative_resource", "timeout_not_finite", "eip712_not_usd_coin_v2"]);
   assert.equal(failure.finiteRefusal, "finite_route_resource_not_absolute_request");
@@ -74,8 +74,8 @@ test("unsigned gateway challenge fails closed and URL recovery does not change t
   assert.equal(recovery.amountAtomic, "5000");
   assert.equal(recovery.payTo, PAY_TO);
   assert.equal(recovery.gatewayRefused, true);
-  assert.equal(recovery.prefixAtomic, "555000");
-  assert.equal(scopeFiniteRound().balanceScope.some((row) => row.id.startsWith("gateway")), false);
+  assert.equal(recovery.finiteAtomic, "680000");
+  assert.equal(scopeFiniteRound().finiteSubset.some((row) => row.id.startsWith("gateway")), false);
   writeFileSync(new URL("./bazaar-finite-adapter/gateway-terms-evidence.json", import.meta.url), JSON.stringify({
     configured,
     failure,
