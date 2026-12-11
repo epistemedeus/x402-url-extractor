@@ -2750,18 +2750,23 @@ const hasPaymentCredential = (req) => {
 };
 
 // Machine registries discover a paid GET by probing its bare canonical URL.
-// /read, /extract, and /enrich are the three buyer routes CDP stores without
-// a query string. Permit only the exact empty, credential-free request to
-// reach the unsigned challenge. Any query key or payment credential restores
-// normal validation.
-const isUnsignedDiscoveryProbe = (req) => (
-  req.method === "GET"
-  && Object.keys(req.query || {}).length === 0
+// PayAI sends HEAD first and only falls through to GET on 404 or 405, so the
+// three buyer routes also answer that probe. /read, /extract, and /enrich are
+// the routes CDP stores without a query string. Permit only the exact empty,
+// credential-free request to reach the unsigned challenge. Any query key or
+// payment credential restores normal validation.
+const isCredentialFreeEmptyProbe = (req) => (
+  Object.keys(req.query || {}).length === 0
   && !hasPaymentCredential(req)
 );
+const isUnsignedDiscoveryProbe = (req) => (
+  req.method === "GET" && isCredentialFreeEmptyProbe(req)
+);
+const bareHeadDiscoveryRoutes = new Set(["/read", "/extract", "/enrich"]);
 
 // These literal GETs expose a route's discovery challenge without introducing
-// an executable default query. A retry with inputs goes through normal validation.
+// an executable default query. HEAD does the same on /read, /extract, and
+// /enrich. A retry with inputs goes through normal validation.
 const canonicalBareDiscoveryRoutes = new Set([
   "/read",
   "/extract",
@@ -2771,8 +2776,11 @@ const canonicalBareDiscoveryRoutes = new Set([
 ]);
 
 function isCanonicalBareDiscoveryRequest(req) {
+  const bareHead = req.method === "HEAD"
+    && bareHeadDiscoveryRoutes.has(req.originalUrl)
+    && isCredentialFreeEmptyProbe(req);
   return canonicalBareDiscoveryRoutes.has(req.originalUrl)
-    && isUnsignedDiscoveryProbe(req)
+    && (isUnsignedDiscoveryProbe(req) || bareHead)
     && `${req.protocol}://${req.get("host")}` === new URL(PUBLIC_URL).origin
     && !hasRawRequestHeader(req, "authorization")
     && !hasRawRequestHeader(req, "x-samedaydesk-internal")

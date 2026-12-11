@@ -190,11 +190,25 @@ export function createMppDualStack({
     };
   }
 
+  function challengeInput(req, res) {
+    // A canonical bare HEAD is the PayAI probe for a GET route. Mint the GET
+    // challenge so WWW-Authenticate matches the unsigned GET response. Leave
+    // req.method as HEAD so the HTTP body stays empty.
+    if (req.method !== "HEAD" || res.locals?.canonicalBareDiscovery !== true) return req;
+    return new Proxy(req, {
+      get(target, prop, receiver) {
+        if (prop === "method") return "GET";
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
   async function middleware(req, res, next) {
     const unsigned = requiresUnsignedChallenge(req);
     const hasMppCredential = !unsigned && Boolean(paymentAuthorization(req.headers));
     try {
-      const result = await authorize(req, { unsigned });
+      const result = await authorize(challengeInput(req, res), { unsigned });
       if (result.kind === "not_protected" || result.kind === "x402") return next();
       if (result.kind === "challenge") {
         const challengeHeader = result.challenge.headers.get("WWW-Authenticate");

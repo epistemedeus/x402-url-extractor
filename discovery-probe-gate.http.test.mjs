@@ -176,6 +176,37 @@ async function stopChild(child) {
   });
 }
 
+function stableMppChallenge(value) {
+  assert.match(value || "", /^Payment /);
+  return value.replace(/ id="[^"]*"/, "").replace(/, expires="[^"]*"/, "");
+}
+
+async function assertBareHeadChallenge(get, route, getResponse) {
+  const head = await get(route, 402, { method: "HEAD" });
+  assert.equal(head.body, "");
+  assert.equal(head.response.headers.get("payment-required"), getResponse.headers.get("payment-required"));
+  const authenticate = head.response.headers.get("www-authenticate");
+  assert.match(authenticate || "", / id="[^"]+"/);
+  assert.match(authenticate || "", /expires="[^"]+"/);
+  // MPP binds a fresh id to the expiry. The charge, realm, and GET scope match.
+  assert.equal(stableMppChallenge(authenticate), stableMppChallenge(getResponse.headers.get("www-authenticate")));
+  const quote = decodePaymentRequiredHeader(head.response.headers.get("payment-required"));
+  assert.equal(quote.extensions.bazaar.info.input.method, "GET");
+  for (const options of [
+    { method: "HEAD", headers: { "payment-signature": "malformed-fixture" } },
+    { method: "HEAD", headers: { authorization: "Payment malformed-fixture" } },
+  ]) {
+    const refused = await get(route, 400, options);
+    assert.equal(refused.body, "");
+    assert.equal(refused.response.headers.get("payment-required"), null);
+    assert.equal(refused.response.headers.get("www-authenticate"), null);
+  }
+  const queried = await get(`${route}?unused=1`, 400, { method: "HEAD" });
+  assert.equal(queried.body, "");
+  assert.equal(queried.response.headers.get("payment-required"), null);
+  assert.equal(queried.response.headers.get("www-authenticate"), null);
+}
+
 async function expectStatus(base, route, status, init) {
   const response = init?.headers?.Host
     ? await receiveHttp1Response(`${base}${route}`, init)
@@ -386,8 +417,11 @@ test("canonical bare discovery preserves complete request schemas before executi
       assert.equal(refused.response.headers.get("payment-required"), null);
       assert.equal(refused.response.headers.get("www-authenticate"), null);
     }
-    const head = await get(route, route.includes("ein-intake-precheck") ? 405 : 400, { method: "HEAD" });
-    assert.equal(head.response.headers.get("payment-required"), null);
+    if (route === "/read") await assertBareHeadChallenge(get, route, response);
+    else {
+      const head = await get(route, route.includes("ein-intake-precheck") ? 405 : 400, { method: "HEAD" });
+      assert.equal(head.response.headers.get("payment-required"), null);
+    }
     const complete = await get(example.pathname + example.search, 402);
     const exactQuote = decodePaymentRequiredHeader(complete.response.headers.get("payment-required"));
     assert.equal(exactQuote.resource.url, example.href);
@@ -410,6 +444,7 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.ok(headerBlockBytes + 192 <= SCOPED_HEADER_BUDGET_BYTES, `${route} has ${headerBlockBytes}B plus ingress`);
     assert.match(response.headers.get("www-authenticate") || "", /^Payment /);
     t.diagnostic(`${route} canonical bare quote ${headerBlockBytes}B plus 192B ingress allowance`);
+    await assertBareHeadChallenge(get, route, response);
     const refused = await get(route, 400, { headers: { "payment-signature": "malformed-fixture" } });
     assert.equal(JSON.parse(refused.body).charged, false);
     assert.equal(refused.response.headers.get("payment-required"), null);

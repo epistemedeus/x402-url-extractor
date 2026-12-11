@@ -456,6 +456,9 @@ function replyWithJson(res, send, body, callback) {
   res.removeHeader("ETag");
   res.removeHeader("Content-Length");
   res.setHeader("Content-Length", Buffer.byteLength(body));
+  if (res.req?.method === "HEAD") {
+    return typeof callback === "function" ? send.call(res, callback) : send.call(res);
+  }
   return send.call(res, body, "utf8", callback);
 }
 
@@ -472,12 +475,15 @@ export function capPaymentQuoteEnvelope(req, res, next) {
     }
     const undoPreparedHeaders = this[preparePaymentQuoteHeaders]?.(chunk, encoding);
     const path = req.path.toLowerCase().replace(/\/+$/, "");
-    const headerDescription = headerDescriptionFor(path, req.method);
+    // A canonical bare HEAD carries the GET quote. Other HEAD routes stay
+    // distinct so their Bazaar method remains HEAD.
+    const quoteMethod = req.method === "HEAD" && res.locals?.canonicalBareDiscovery === true ? "GET" : req.method;
+    const headerDescription = headerDescriptionFor(path, quoteMethod);
     // Keep the existing x402-only wire projection. The typed profile is for
     // Gateway quotes where an MPP challenge shares the same HTTP budget.
     const mppChallenge = this.getHeader("WWW-Authenticate");
     const profile = typeof mppChallenge === "string" && mppChallenge.startsWith("Payment ")
-      ? getDiscoveryHeaderProfile(path, req.method)
+      ? getDiscoveryHeaderProfile(path, quoteMethod)
       : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
     const done = [callback, encoding, chunk].find(value => typeof value === "function");

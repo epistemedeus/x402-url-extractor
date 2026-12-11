@@ -195,6 +195,11 @@ export class LegacyBodyX402HTTPResourceServer extends x402HTTPResourceServer {
   }
 
   async processHTTPRequest(context, paywallConfig) {
+    // Keep the GET discovery contract on a canonical bare HEAD. The request
+    // method stays HEAD, so Express still omits the body.
+    if (context?.method === "HEAD" && context.adapter?.req?.res?.locals?.canonicalBareDiscovery === true) {
+      context = { ...context, method: "GET" };
+    }
     const result = await super.processHTTPRequest(context, paywallConfig);
     if (result.type !== "payment-error") return result;
     const response = result.response;
