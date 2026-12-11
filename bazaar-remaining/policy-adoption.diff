@@ -1,0 +1,24 @@
+--- a/owner-canary-policy.mjs
++++ b/owner-canary-policy.mjs
+@@ -1,6 +1,7 @@
+-// Schema vocabulary only: exclusiveMinimum, 20-byte address, decimal amount, and
+-// 80-90 character base58 signature. payTo, asset, amount, network, timeout, and
+-// the USD Coin version-2 domain checks below are unchanged.
++// Schema vocabulary only: exclusiveMinimum, default, multipleOf, 20-byte address,
++// decimal amount, 80-90 character base58 signature, and a path pattern with no
++// query. payTo, asset, amount, network, timeout, and the USD Coin version-2
++// domain checks below are unchanged.
+ import { createHash } from "node:crypto";
+ import { getAddress } from "viem";
+ import Ajv2020 from "ajv/dist/2020.js";
+@@ -11,8 +12,8 @@
+ const OWNER_INTERNAL_ORIGINS = new Set(["https://agents.samedaydesk.com"]);
+ const ajv = new Ajv2020({ strictSchema: true, strictTypes: false, strictTuples: false, strictRequired: false, allowUnionTypes: true, allErrors: false });
+ addFormats(ajv, ["uri"]);
+-const SCHEMA_KEYS = ["$schema", "type", "properties", "required", "items", "additionalProperties", "const", "enum", "minimum", "maximum", "exclusiveMinimum", "minLength", "maxLength", "maxItems", "format", "pattern", "description"];
+-const SCHEMA_PATTERNS = new Set(["^[a-z0-9_]{1,32}$", "^[a-zA-Z0-9_-]+$", "^/[^/?#{}][^?#{}]*$", "^(?:[1-9]|1[0-9]|20)$", "^0x[0-9a-fA-F]{64}$", "^0x[0-9a-fA-F]{40}$", "^[1-9][0-9]{0,20}$", "^[1-9A-HJ-NP-Za-km-z]{80,90}$", "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+){0,7}(?:,[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+){0,7}){0,15}$"]);
++const SCHEMA_KEYS = ["$schema", "type", "properties", "required", "items", "additionalProperties", "const", "enum", "minimum", "maximum", "exclusiveMinimum", "default", "multipleOf", "minLength", "maxLength", "maxItems", "format", "pattern", "description"];
++const SCHEMA_PATTERNS = new Set(["^[a-z0-9_]{1,32}$", "^[a-zA-Z0-9_-]+$", "^/[^/?#{}][^?#{}]*$", "^/[^?#]*$", "^(?:[1-9]|1[0-9]|20)$", "^0x[0-9a-fA-F]{64}$", "^0x[0-9a-fA-F]{40}$", "^[1-9][0-9]{0,20}$", "^[1-9A-HJ-NP-Za-km-z]{80,90}$", "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+){0,7}(?:,[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+){0,7}){0,15}$"]);
+ 
+ export function canonicalOwnedOwnerCanaryUrl(value) {
+   let parsed;

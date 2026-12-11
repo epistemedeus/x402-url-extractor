@@ -1,20 +1,21 @@
 /**
- * Source gate for the three remaining calls. It does not read a key, sign, or send.
- * Main adopts runOwnerCanary after this gate. The historical Acxiom operation stays receive-only.
+ * Main caller for the three remaining calls. Adapted from approved-route.mjs.
+ * Tests inject provider, wallet, and HTTP transports. This process does not read a key.
+ * receive-approved.mjs stays Main's separate receiver and is not rewritten here.
  */
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-export const ADMISSION = Object.freeze(JSON.parse(readFileSync(join(here, "remaining-admission.json"), "utf8")));
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const PAY_TO = "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 export const ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const REMAINING_CAP = 105000n;
-export const ALREADY_PAID_ATOMIC = 575000n;
-export const STALE_SOURCE = "9a8d817f1176d484233b77d03cd8e89362957b1f";
-export const STALE_DEPLOYMENT = "008468c8-3ff3-437c-b95d-6fb18e71fa5f";
+export const ROUND_CAP = 680000n;
+export const B064_POLICY = "b064f1366dc8eb87fef26124da6a2b2ad02ebde6143ea186ed62cc6c3dae8791";
+export const CANDIDATE_POLICY = "22a008f60775c1ec08a01c6f0f06d86d3b1a2a9281e3e8e3888dbce6879a8dde";
+const EXTRA_KEYS = new Set(["default", "multipleOf"]);
+const EXTRA_PATTERN = "^/[^?#]*$";
 
 export const HISTORICAL_CAREERS = Object.freeze({
   purpose: "bazaar-careers-board-20261211-v1",
@@ -34,6 +35,7 @@ export const REMAINING_CALLS = Object.freeze([
     directory: "opportunity-preflight",
     resource: "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4",
     required: Object.freeze(["rewardUsd", "hours", "hourlyCostUsd"]),
+    maxTimeoutSeconds: 300,
   }),
   Object.freeze({
     id: "agent-discoverability-audit",
@@ -42,6 +44,7 @@ export const REMAINING_CALLS = Object.freeze([
     directory: "agent-discoverability-audit",
     resource: "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON",
     required: Object.freeze(["origin", "intent"]),
+    maxTimeoutSeconds: 300,
   }),
   Object.freeze({
     id: "careers-board-liveramp",
@@ -50,17 +53,16 @@ export const REMAINING_CALLS = Object.freeze([
     directory: "careers-board-liveramp",
     resource: "https://agents.samedaydesk.com/data/careers-board?board=liveramp",
     required: Object.freeze(["board"]),
+    maxTimeoutSeconds: 300,
   }),
 ]);
 
-const ALREADY_PAID_IDS = new Set(["extract", "enrich", "scan", "schemaforge", "wallet-enrich", "morpho-position"]);
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+const check = (value, code) => { if (!value) throw new Error(code); };
+const lower = (value) => String(value ?? "").toLowerCase();
 
-function check(value, code) {
-  if (!value) throw new Error(code);
-}
-
-function same(left, right) {
-  return String(left || "").toLowerCase() === String(right || "").toLowerCase();
+function needsCandidate(quote) {
+  return (quote.schemaKeys || []).some((key) => EXTRA_KEYS.has(key)) || (quote.schemaPatterns || []).includes(EXTRA_PATTERN);
 }
 
 export function historicalZeroJoin(knownNoSettlement) {
@@ -85,93 +87,240 @@ function isHistoricalReceipt(record) {
     && record?.automaticReplay === false;
 }
 
-/** The second consumer refused any unknown PAID-ORIGINAL before the no-settlement join. */
+/** Exact check from approved-route.mjs. It rejects the Acxiom unknown before the join. */
 export function paidBeforeOriginal(record) {
   check(record?.result?.state === "paid_response_received", "prior_unknown_receive_only");
   return BigInt(record.amountAtomic);
 }
 
-/**
- * Classify one prior receipt. The historical Acxiom unknown is zero only when the
- * commitments knownNoSettlement join matches its purpose, target, amount, and hashes.
- */
-export function classifyPriorReceipt(record, knownNoSettlement) {
+export function receiptIdentity(record, knownNoSettlement) {
   if (isHistoricalReceipt(record)) {
     check(historicalZeroJoin(knownNoSettlement), "prior_unknown_receive_only");
-    return { kind: "historical_zero", amountAtomic: 0n };
+    return { kind: "historical_zero", key: `journal:${HISTORICAL_CAREERS.purpose}`, amountAtomic: 0n };
   }
-  if (record?.charged === false || record?.ageSeconds != null) {
-    check(record?.result?.state === "paid_response_received", "prior_unknown_receive_only");
+  const tx = record?.result?.transaction;
+  if (record?.result?.state === "paid_response_received" && record.signedTransports === 1 && /^0x[0-9a-f]{64}$/i.test(tx || "")) {
+    return { kind: "paid", key: `tx:${lower(tx)}`, id: record.id, amountAtomic: BigInt(record.amountAtomic) };
   }
-  check(record?.result?.state === "paid_response_received" && record.signedTransports === 1, "prior_unknown_receive_only");
-  return { kind: "paid", id: record.id, amountAtomic: BigInt(record.amountAtomic) };
+  if (record?.state === "receive_original_no_replay" && record.automaticReplay === false && record.signedTransports === 0 && record.charged === undefined && record.ageSeconds === undefined && !record.result) {
+    return { kind: "closed_unsigned", key: `closed:${record.purpose}`, amountAtomic: 0n };
+  }
+  check(false, "prior_unknown_receive_only");
 }
 
-export function countPaidOnce(receipts, knownNoSettlement) {
-  let remainingPaid = 0n;
-  let alreadyPaid = 0n;
+export function countReceipts(records, knownNoSettlement) {
+  let paid = 0n;
   const seen = new Set();
-  for (const record of receipts || []) {
-    const classified = classifyPriorReceipt(record, knownNoSettlement);
-    if (classified.kind === "historical_zero") continue;
-    if (seen.has(record.id)) continue;
-    seen.add(record.id);
-    if (ALREADY_PAID_IDS.has(record.id)) alreadyPaid += classified.amountAtomic;
-    else remainingPaid += classified.amountAtomic;
+  for (const record of records || []) {
+    const identity = receiptIdentity(record, knownNoSettlement);
+    if (identity.kind === "historical_zero" || identity.kind === "closed_unsigned") continue;
+    if (seen.has(identity.key)) continue;
+    seen.add(identity.key);
+    paid += identity.amountAtomic;
   }
-  return { remainingPaid, alreadyPaid };
-}
-
-function assertAdmission(admission, quote) {
-  check(admission?.status === "SUCCESS" && admission.facilitator === "cdp", "admission_incomplete");
-  check(admission.source && admission.deployment, "admission_incomplete");
-  check(admission.source !== STALE_SOURCE && admission.deployment !== STALE_DEPLOYMENT, "stale_source");
-  check(quote.source === admission.source && quote.deployment === admission.deployment, "source_mismatch");
-  check(admission.candidateAdopted === false, "candidate_policy_not_adopted");
-  check(admission.adoptedPolicySha256 === ADMISSION.adoptedPolicySha256, "adopted_policy_changed");
-  check(admission.reviewedCandidatePolicySha256 === ADMISSION.reviewedCandidatePolicySha256, "candidate_policy_changed");
+  return { paid, identities: seen.size };
 }
 
 function assertQuote(row, quote) {
-  check(quote?.preflightVerified === true, "preflight_unverified");
-  check(quote.target === row.resource, "quote_target");
+  const query = new URL(row.resource).searchParams;
+  for (const name of row.required) check(query.get(name), "query_missing");
+  check(quote?.target === row.resource, "quote_target");
   check(quote.amountAtomic === row.amountAtomic, "quote_price");
-  check(same(quote.payTo, PAY_TO), "quote_recipient");
-  check(same(quote.asset, ASSET), "quote_asset");
+  check(lower(quote.payTo) === lower(PAY_TO), "quote_recipient");
+  check(lower(quote.asset) === lower(ASSET), "quote_asset");
   check(quote.network === "eip155:8453" && quote.scheme === "exact", "quote_network");
   check(quote.extra?.name === "USD Coin" && quote.extra?.version === "2", "quote_domain");
-  check(quote.schemaAccepted === true, "schema_refused");
-  check(quote.schemaRequiresCandidatePolicy !== true, "schema_not_adopted");
+  check(quote.maxTimeoutSeconds === row.maxTimeoutSeconds, "quote_timeout");
   check(quote.walletAccessed !== true && quote.paymentSigned !== true && quote.paymentSent !== true, "quote_already_signed");
 }
 
-export function qualifyRemainingCall({ id, admission = ADMISSION, quote, commitments, receipts = [], exists = () => false }) {
-  check((commitments?.unresolved || []).length === 0, "unresolved_owner_attempt_receive_before_any_new_send");
+function loadReceipts(dir) {
+  if (!existsSync(dir)) return [];
+  const receipts = [];
+  for (const name of readdirSync(dir, { withFileTypes: true })) {
+    if (!name.isDirectory()) continue;
+    const file = path.join(dir, name.name, "PAID-ORIGINAL.json");
+    if (existsSync(file)) receipts.push(JSON.parse(readFileSync(file, "utf8")));
+  }
+  return receipts;
+}
+
+function loadAdmission() {
+  const file = process.env.BAZAAR_ADMISSION || path.join(path.dirname(fileURLToPath(import.meta.url)), "remaining-admission.json");
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function adoptionReceipt() {
+  const file = process.env.BAZAAR_ADOPTION_RECEIPT;
+  if (!file) return null;
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+async function loadRound() {
+  const file = process.env.BAZAAR_ROUND_COMMON;
+  check(file, "round_common_unbound");
+  return import(pathToFileURL(file).href);
+}
+
+async function loadCanary() {
+  const file = process.env.BAZAAR_OWNER_CANARY;
+  check(file, "owner_canary_unbound");
+  return import(pathToFileURL(file).href);
+}
+
+async function loadProvider() {
+  const file = process.env.BAZAAR_PROVIDER;
+  check(file, "provider_unbound");
+  return import(pathToFileURL(file).href);
+}
+
+async function loadHttp() {
+  const file = process.env.BAZAAR_HTTP;
+  check(file, "http_unbound");
+  return import(pathToFileURL(file).href);
+}
+
+function roundDir() {
+  return process.env.BAZAAR_ROUND_DIR;
+}
+
+function saveNew(file, value) {
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const [mode, id, ...rest] = argv;
+  check(["preflight", "execute"].includes(mode) && !rest.length, "arguments");
   const row = REMAINING_CALLS.find((item) => item.id === id);
   check(row, "not_remaining_call");
   check(row.purpose !== HISTORICAL_CAREERS.purpose && row.directory !== HISTORICAL_CAREERS.directory, "historical_operation_reused");
   check(REMAINING_CALLS.reduce((sum, item) => sum + BigInt(item.amountAtomic), 0n) === REMAINING_CAP, "remaining_cap_changed");
-  const paid = countPaidOnce(receipts, commitments?.knownNoSettlement);
-  check(paid.remainingPaid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");
-  check(!exists(row.directory), "original_operation_receive_only");
-  assertAdmission(admission, quote);
+  const dir = path.join(roundDir(), row.directory);
+  const pre = path.join(roundDir(), `UNSIGNED-${id}.json`);
+  const round = await loadRound();
+  const commitments = round.commitments();
+  check((commitments.unresolved || []).length === 0, "unresolved_owner_attempt_receive_before_any_new_send");
+  const counted = countReceipts(loadReceipts(roundDir()), commitments.knownNoSettlement);
+  check(counted.paid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");
+  check(!existsSync(dir), "original_operation_receive_only");
+  const provider = await loadProvider();
+  const deployment = await provider.readDeployment();
+  const quote = await provider.readQuote(row);
+  const admission = loadAdmission();
+  check(admission.source && admission.deployment && admission.adoptedPolicySha256, "admission_unbound");
+  check(BigInt(admission.alreadyPaidAtomic) + REMAINING_CAP === ROUND_CAP, "remaining_cap_changed");
+  check(admission.signed === false && admission.sent === false, "admission_unbound");
+  check(deployment.status === "SUCCESS" && deployment.facilitator === "cdp", "deployment_changed");
+  check(deployment.meta?.commitHash === admission.source && deployment.id === admission.deployment, "deployment_changed");
+  check(quote.source === admission.source && quote.deployment === admission.deployment, "source_mismatch");
+  const digest = round.codeState(admission.adoptedPolicySha256);
+  assertPolicy(quote, admission, digest["owner-canary-policy.mjs"], adoptionReceipt());
   assertQuote(row, quote);
-  return {
-    action: "preflight_qualified",
-    id: row.id,
-    purpose: row.purpose,
-    directory: row.directory,
-    target: row.resource,
-    amountAtomic: row.amountAtomic,
-    required: row.required,
-    source: admission.source,
-    deployment: admission.deployment,
-    paidBeforeRemainingAtomic: paid.remainingPaid.toString(),
-    alreadyPaidAtomic: paid.alreadyPaid.toString(),
-    remainingCapAtomic: REMAINING_CAP.toString(),
-    walletRead: false,
-    signed: false,
-    sent: false,
-    automaticReplay: false,
+  const canary = await loadCanary();
+  const secret = deployment.internalToken;
+  check(typeof secret === "string" && secret.length >= 32 && deployment.payerClass === "internal", "configured_facilitator");
+  const env = {
+    OWNER_CANARY_URL: row.resource,
+    OWNER_CANARY_EXPECTED_AMOUNT_ATOMIC: row.amountAtomic,
+    OWNER_CANARY_EXPECTED_TIMEOUT_SECONDS: String(row.maxTimeoutSeconds),
+    OWNER_CANARY_EXPECTED_RECIPIENT: round.pins.recipient,
+    OWNER_CANARY_EXPECTED_RECEIPT_SIGNER: round.pins.receiptSigner,
+    COMMERCE_INTERNAL_TOKEN: secret,
   };
+  if (mode === "preflight") {
+    if (existsSync(pre)) {
+      const old = JSON.parse(readFileSync(pre, "utf8"));
+      check(old.target === row.resource && old.amountAtomic === row.amountAtomic && Date.now() - Date.parse(old.at) > 240000, "fresh_preflight_receive_only");
+      renameSync(pre, pre.replace(".json", `.historical-${Date.parse(old.at)}.json`));
+    }
+    const result = await canary.runOwnerCanary({ env: { ...env, OWNER_CANARY_PREFLIGHT_ONLY: "1" } });
+    check(result.preflightVerified === true && result.walletAccessed === false && result.paymentSigned === false && result.paymentSent === false, "preflight_boundary");
+    mkdirSync(roundDir(), { recursive: true, mode: 0o700 });
+    saveNew(pre, { at: new Date().toISOString(), id, purpose: row.purpose, target: row.resource, amountAtomic: row.amountAtomic, source: admission.source, deployment: admission.deployment, ...result });
+    const out = { id, purpose: row.purpose, directory: row.directory, target: row.resource, ...result, signed: false, sent: false };
+    console.log(JSON.stringify(out));
+    return out;
+  }
+  check(existsSync(pre), "preflight_stale_or_changed");
+  const http = await loadHttp();
+  const prior = JSON.parse(readFileSync(pre, "utf8"));
+  check(prior.target === row.resource && prior.amountAtomic === row.amountAtomic && prior.preflightVerified === true && Date.now() - Date.parse(prior.at) < 300000, "preflight_stale_or_changed");
+  const funds = round.balance(REMAINING_CAP - counted.paid);
+  const payerScope = round.scopedPayer();
+  check(payerScope.safe?.walletLoaded === false, "wallet_loaded");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  saveNew(path.join(dir, "PAID-INTENT.json"), {
+    at: new Date().toISOString(), purpose: row.purpose, id, target: row.resource, amountAtomic: row.amountAtomic,
+    paidBeforeAtomic: counted.paid.toString(), balance: funds, source: admission.source, deployment: admission.deployment,
+    payer: payerScope.safe, maximumSignedTransports: 1, automaticReplay: false,
+  });
+  let signed = 0;
+  const requests = [];
+  try {
+    const result = await canary.runOwnerCanary({
+      env: {
+        ...env,
+        OWNER_CANARY_EXPECTED_SCHEMA_SHA256: prior.schemaSha256,
+        BUYER_WALLET_FILE: payerScope.walletFile,
+        OWNER_CANARY_PURPOSE_ID: row.purpose,
+        OWNER_CANARY_ATTEMPT_DIR: dir,
+        OWNER_CANARY_BODY_OUTPUT: path.join(dir, "BODY.private.json"),
+        OWNER_CANARY_RECEIPT_OUTPUT: path.join(dir, "PROOF.private.json"),
+      },
+      fetchImpl: async (url, options) => {
+        check(url === row.resource && options.method === "GET" && options.redirect === "error", "exact_transport");
+        const headers = new Headers(options.headers);
+        const encoded = headers.get("payment-signature");
+        check(headers.get("x-samedaydesk-internal") === secret && headers.get("x-samedaydesk-owner-payment") === "required" && headers.get("x-pilot-qa") === "1" && headers.get("user-agent") === "SameDayDesk-Pilot-QA/1.0", "internal_headers");
+        if (encoded) {
+          check(++signed === 1 && encoded.length <= 87384 && headers.get("x-samedaydesk-validation-marker") === row.purpose, "single_signed_transport");
+          const payload = JSON.parse(Buffer.from(encoded, "base64"));
+          const accepted = payload.accepted;
+          const auth = payload.payload?.authorization;
+          const now = Math.floor(Date.now() / 1000);
+          check(payload.x402Version === 2 && payload.resource?.url === row.resource && accepted.scheme === "exact" && accepted.network === round.NETWORK && lower(accepted.asset) === lower(round.ASSET) && lower(accepted.payTo) === lower(round.pins.recipient) && accepted.amount === row.amountAtomic && accepted.maxTimeoutSeconds === row.maxTimeoutSeconds && accepted.extra?.name === "USD Coin" && accepted.extra.version === "2", "signed_terms");
+          check(lower(auth?.from) === lower(round.pins.payer) && lower(auth?.to) === lower(round.pins.recipient) && String(auth?.value) === row.amountAtomic && /^0x[0-9a-f]{64}$/i.test(auth?.nonce ?? "") && String(auth.validAfter) === "0" && Number(auth.validBefore) > now && Number(auth.validBefore) <= now + row.maxTimeoutSeconds, "authorization_binding");
+          check(Date.now() - Date.parse(funds.at) < 300000, "balance_stale");
+          saveNew(path.join(dir, "SIGNED-TRANSPORT-ADMISSION.json"), {
+            at: new Date().toISOString(), purpose: row.purpose, target: row.resource, payer: round.pins.payer, payee: round.pins.recipient,
+            asset: round.ASSET, network: round.NETWORK, amountAtomic: row.amountAtomic, nonce: auth.nonce, validBefore: String(auth.validBefore), signatureStored: false, ordinal: 1,
+          });
+        }
+        const response = await http.fetch(url, options);
+        requests.push({ signed: Boolean(encoded), status: response.status });
+        return response;
+      },
+    });
+    check(signed === 1 && result?.state === "paid_response_received" && /^0x[0-9a-f]{64}$/i.test(result.transaction || ""), "single_signed_transport");
+    const record = {
+      at: new Date().toISOString(), purpose: row.purpose, id, target: row.resource, amountAtomic: row.amountAtomic,
+      result, signedTransports: signed, requests, signatureStored: false, additionalSignedTransports: 0,
+      indexing: "receive separately; do not pay again",
+    };
+    saveNew(path.join(dir, "PAID-ORIGINAL.json"), record);
+    console.log(JSON.stringify(record));
+    return record;
+  } catch (error) {
+    saveNew(path.join(dir, "PAID-ORIGINAL.json"), {
+      at: new Date().toISOString(), purpose: row.purpose, id, target: row.resource, amountAtomic: row.amountAtomic,
+      state: "receive_original_no_replay", errorSha256: sha(String(error.message)), signedTransports: signed, requests, automaticReplay: false,
+    });
+    throw new Error("original_operation_unqualified_receive_only");
+  }
+}
+
+function assertPolicy(quote, admission, digest, adoption) {
+  check(digest === admission.adoptedPolicySha256, "policy_receipt_mismatch");
+  if (digest === CANDIDATE_POLICY) {
+    check(adoption?.state === "POLICY_ADOPTED_SOURCE_ONLY" && adoption.afterPolicySha256 === CANDIDATE_POLICY, "schema_not_adopted");
+    return;
+  }
+  check(digest === B064_POLICY && !needsCandidate(quote), "schema_refused");
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  main().catch((error) => {
+    console.error(JSON.stringify({ state: "refused_or_receive_original", code: /^[a-z0-9_]+$/.test(error.message) ? error.message : "safe_failure", automaticReplay: false }));
+    process.exitCode = 1;
+  });
 }
