@@ -5,7 +5,7 @@ import {
   TRIAL_READ_MCP_TOOL, trialReadMcpAnnotations, trialReadMcpDescription, trialReadMcpInputSchema, trialReadMcpOutputSchema,
 } from "./extraction-trial.mjs";
 import { registerCommerceRuntime } from "./commerce-journal-admission.mjs";
-// x402-merchant — a paid HTTP endpoint that charges AI agents in USDC and
+// x402-merchant: a paid HTTP endpoint that charges AI agents in USDC and
 // settles directly to OUR OWN Base wallet.
 //
 // Pinned x402 v2 packages:
@@ -276,6 +276,7 @@ import {
   statefulWalletPolicyConformanceOutputSchema,
 } from "./stateful-wallet-policy-conformance.mjs";
 import { createReferralResolver } from "./referral.mjs";
+import { createReferralTelemetry } from "./src/referral-telemetry.mjs";
 import { fulfillThe402Job, verifyThe402Webhook } from "./the402.mjs";
 import {
   createCommerceTelemetry,
@@ -433,7 +434,7 @@ import { SERVICE_VERSION } from "./service-version.mjs";
 import { GATEWAY_MCP_SERVER_INFO, mountGatewayMcpCards, publishGatewayPricedRoutes } from "./mcp-server-card.mjs";
 import { catalogClockSeconds } from "./x402-catalog-clock.mjs";
 import {
-  agenticAttributionMiddleware, attributionErrorHandler, recordVerifiedX402Settlement,
+  agenticAttributionMiddleware, attributionErrorHandler, recordFacilitatorSettlement,
 } from "./agentic-attribution-gateway.mjs";
 import { loadServiceDeploymentPublication } from "./service-deployment-publication.mjs";
 import { SERVICE_DEPLOYMENT_ROUTES } from "./service-deployment-routes.mjs";
@@ -444,7 +445,7 @@ import { createExactUsdcAcceptsFor, usdcTermsForNetwork, withBaseMainnetUsdcDeci
 // 1. CONFIG (all via env so we change facilitator/network with zero code edits)
 // ---------------------------------------------------------------------------
 
-// Our wallet — USDC lands here. We hold the key.
+// Our wallet: USDC lands here. We hold the key.
 const PAY_TO = process.env.PAY_TO || "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 
 // Network: "eip155:8453" = Base MAINNET (real USDC). "eip155:84532" = Base Sepolia (testnet).
@@ -589,9 +590,7 @@ const resourceServer = new QuoteX402ResourceServer(facilitatorClient).register(
   new ExactEvmScheme()
 );
 registerReplayHttpLifecycle(resourceServer);
-resourceServer.onAfterSettle(({ result }) => {
-  recordVerifiedX402Settlement(result);
-});
+resourceServer.onAfterSettle(recordFacilitatorSettlement);
 resourceServer.registerExtension(paymentIdentifierResourceServerExtension);
 if (X402_BUILDER_CODE) {
   resourceServer.registerExtension(builderCodeResourceServerExtension);
@@ -671,6 +670,11 @@ if (!VIBES_CODED_ENABLED) {
 }
 let browserPaidMethods;
 mountGatewayMcpCards(app);
+createReferralTelemetry({
+  network: NETWORK,
+  dataDir: process.env.COMMERCE_DATA_DIR || `${process.cwd()}/data`,
+  priceFor: path => RESOURCES.find(resource => resource.url === `${PUBLIC_URL}${path}`)?.amount,
+}).mount(app);
 app.use(createBrowserAgentCorsMiddleware({ paidMethods: path => browserPaidMethods?.get(path) }));
 app.use(appendGatewayHelpLink);
 app.use(capPaymentQuoteEnvelope);
@@ -940,7 +944,7 @@ if (vibesDiscoverabilityChannel.enabled) {
   });
 }
 
-// Free health check (NOT behind paywall — used by Railway).
+// Free health check used by Railway.
 app.get("/healthz", async (_req, res) => {
   const [telemetryStorage, replayStorage, settlementReconciliation] = await Promise.all([
     commerceTelemetry.storageStatus(),
@@ -5283,7 +5287,7 @@ if (!routeBindingInspectOnly) {
 }
 
 // --- Paid MCP server at POST /mcp (streamable-HTTP), x402-gated ---------------
-// Reaches MCP-enabled agent clients (Claude Desktop, Cursor, Windsurf) — a buyer
+// Reaches MCP-enabled agent clients (Claude Desktop, Cursor, Windsurf), a buyer
 // pool the HTTP / x402scan / Bazaar channels don't touch. `tools/list` is FREE
 // (discovery); `tools/call` is paid in USDC to the SAME payTo via the SAME
 // facilitator. Mounted AFTER listen, async + NON-FATAL: any MCP setup failure

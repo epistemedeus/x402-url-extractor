@@ -54,7 +54,7 @@ function failClosed(error, res, next) {
 }
 
 function runAttributed(req, res, next, handler) {
-  return requestStore.run({ headers: req.headers || {} }, () => {
+  return requestStore.run({ headers: req.headers || {}, referral: req.agentReferral }, () => {
     try {
       rejectAttributionMetadata(req.body);
     } catch (error) {
@@ -98,6 +98,16 @@ export function recordVerifiedX402Settlement(result, headers) {
   }, { headers: headers || requestStore.getStore()?.headers || {} });
   if (event.isReceipt !== true) return null;
   return ledger.commit(event);
+}
+
+export function recordFacilitatorSettlement(context) {
+  const receipt = recordVerifiedX402Settlement(context?.result);
+  if (!receipt?.buyerMetrics) return;
+  try {
+    requestStore.getStore()?.referral?.observeSettlement(context);
+  } catch {
+    // Referral accounting cannot change a payment that has already settled.
+  }
 }
 
 export function attributionErrorHandler(error, _req, res, next) {

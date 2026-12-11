@@ -303,7 +303,7 @@ function dispatchLoopback(origin, requestPath, headers) {
     try {
       req = requestHttp(target, {
         method: "GET",
-        headers: { ...headers, host: target.host },
+        headers: { ...headers, host: target.host, "x-samedaydesk-referral-hop": "1" },
         signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
       }, (response) => {
         const chunks = [];
@@ -551,6 +551,10 @@ export function mountCompactMcp(app, {
     }
     const payload = parseResponseBody(dispatched.body || Buffer.alloc(0), dispatched.headers?.["content-type"]);
     const quote = decodeQuote(dispatched.headers?.["payment-required"]);
+    if (dispatched.status === 402 && quote) request?.agentReferral?.observeResponse({
+      statusCode: dispatched.status,
+      getHeader: name => dispatched.headers[name],
+    });
     const catalog = paidPrice(flagships, route.requestPath);
     const amountAtomicUsdc = quoteAmount(quote) || catalog?.amountAtomicUsdc || null;
     const failed = dispatched.status !== 200;

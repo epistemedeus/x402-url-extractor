@@ -946,7 +946,7 @@ function decodePaymentMetadata(headers) {
   }
 }
 
-function decodeResponseSettlement(res) {
+export function decodeResponseSettlement(res) {
   const candidates = [
     ["x402", res.getHeader?.("payment-response") || res.getHeader?.("x-payment-response")],
     ["mpp", res.getHeader?.("payment-receipt")],
@@ -1906,7 +1906,7 @@ function summarizeFreePageChange(events, { capture, writerHealthy, requestedWind
   };
 }
 
-function commerceOriginClass(req, internalToken, agentDiscoverySource, paymentPresent) {
+export function commerceOriginClass(req, internalToken, agentDiscoverySource, paymentPresent) {
   const headers = req?.headers || {};
   if (safeEqual(headerValue(headers, "x-samedaydesk-internal"), internalToken)) return "internal";
   if (EXPLOIT_PROBE_PATH_PATTERN.test(req.path || req.url || "")) return "scanner";
@@ -2681,7 +2681,7 @@ function rareFunnelEvidenceFromMcpTypedEvent(event) {
   const tool = event.binding?.tool;
   if (typeof tool !== "string" || !MCP_TYPED_CLOSED_TOOLS.has(tool)) return null;
   // Map closed MCP tools onto the paid /mcp classifier route. Actor remains an
-  // opaque per-event hash key for grouping only — not continuity or identity.
+  // opaque per-event hash key for grouping only, not continuity or identity.
   const actor = createHash("sha256")
     .update(`mcp-typed-rare:${event.id}`)
     .digest("hex")

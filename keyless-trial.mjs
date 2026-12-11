@@ -213,25 +213,51 @@ function markdownPrefixCandidate(text) {
   return `https://${text}`;
 }
 
+// Drop only the gateway parameter. Do not reserialize the target's query:
+// duplicate keys, signed values, and an ordinary site-specific ref must survive.
+function withoutAgentRef(text) {
+  const query = text.indexOf("?");
+  if (query === -1) return { text, ref: null, saw: false };
+  const values = [];
+  const kept = [];
+  let stripped = false;
+  for (const field of text.slice(query + 1).split("&")) {
+    const params = new URLSearchParams(field);
+    const name = params.keys().next().value;
+    if (name === "agent_ref" || name?.startsWith("agent_ref[")) {
+      stripped = true;
+      if (name === "agent_ref") values.push(params.get("agent_ref"));
+      continue;
+    }
+    kept.push(field);
+  }
+  return {
+    text: stripped ? text.slice(0, query) + (kept.length ? `?${kept.join("&")}` : "") : text,
+    ref: values.length === 1 ? values[0] : null,
+    saw: values.length > 0,
+  };
+}
+
 // Path remainder after /md/, including a target query string. Bare /md and /md/ are usage.
 export function parseMarkdownPrefixRequest(originalUrl) {
   const hashless = String(originalUrl ?? "").split("#", 1)[0];
   if (hashless === MARKDOWN_PREFIX_PATH || hashless.startsWith(`${MARKDOWN_PREFIX_PATH}?`)) return { kind: "usage" };
   if (hashless === `${MARKDOWN_PREFIX_PATH}/` || hashless.startsWith(`${MARKDOWN_PREFIX_PATH}/?`)) return { kind: "usage" };
   if (!hashless.startsWith(`${MARKDOWN_PREFIX_PATH}/`)) return { kind: "unrelated" };
-  const encoded = hashless.slice(`${MARKDOWN_PREFIX_PATH}/`.length);
-  if (encoded.length === 0) return { kind: "usage" };
-  if (encoded.length > MARKDOWN_PREFIX_ENCODED_MAX) return { kind: "invalid" };
-  let text;
+  const encoded = withoutAgentRef(hashless.slice(`${MARKDOWN_PREFIX_PATH}/`.length));
+  if (encoded.text.length === 0) return { kind: "usage" };
+  if (encoded.text.length > MARKDOWN_PREFIX_ENCODED_MAX) return { kind: "invalid" };
+  let decoded;
   try {
-    text = decodeURIComponent(encoded);
+    decoded = withoutAgentRef(decodeURIComponent(encoded.text));
   } catch {
     return { kind: "invalid" };
   }
-  if (!text || text.length > MARKDOWN_PREFIX_URL_MAX || /[\u0000-\u001f\u007f]/.test(text)) return { kind: "invalid" };
-  const url = markdownPrefixCandidate(text);
+  if (!decoded.text || decoded.text.length > MARKDOWN_PREFIX_URL_MAX || /[\u0000-\u001f\u007f]/.test(decoded.text)) return { kind: "invalid" };
+  const url = markdownPrefixCandidate(decoded.text);
   if (!url || url.length > MARKDOWN_PREFIX_URL_MAX) return { kind: "invalid" };
-  return { kind: "target", url };
+  const agentRef = (decoded.saw ? decoded.ref : encoded.ref) || null;
+  return agentRef ? { kind: "target", url, agentRef } : { kind: "target", url };
 }
 
 export function keylessTrialOpenApiPaths() {

@@ -61,8 +61,11 @@ async function startFakeFacilitator() {
 async function startMerchant({ dataDir, facilitatorUrl, limit }) {
   const preloadPath = path.join(dataDir, "markdown-prefix-fetch-hook.mjs");
   await writeFile(preloadPath, `
+import { appendFileSync } from "node:fs";
 globalThis.__SAMEDAYDESK_EXTRACT_FETCH__ = async (input) => {
   const href = String(input?.url || input || "");
+  appendFileSync(process.env.MARKDOWN_FETCH_LOG, href + "\\n");
+  if (href.includes("agent_ref")) throw new Error("leaked agent_ref: " + href);
   if (!href.startsWith("https://example.com")) throw new Error("ssrf or unexpected fetch: " + href);
   const bytes = new TextEncoder().encode("<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>Example body</p></body></html>");
   let delivered = false;
@@ -89,6 +92,7 @@ globalThis.__SAMEDAYDESK_EXTRACT_FETCH__ = async (input) => {
       ENRICH_PRICE: "$0.05",
       FREE_TRIAL_DAILY_LIMIT: String(limit),
       CREDIT_TOKEN_SECRET: "markdown-prefix-credit-secret",
+      MARKDOWN_FETCH_LOG: path.join(dataDir, "fetches.log"),
       NODE_OPTIONS: `--import=${pathToFileURL(preloadPath).href}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -154,6 +158,27 @@ test("the /md prefix decodes a pasted URL and leaves other paths alone", () => {
   assert.equal(parseMarkdownPrefixRequest("/md/file:///etc/passwd").kind, "invalid");
   assert.equal(parseMarkdownPrefixRequest("/md/javascript:alert(1)").kind, "invalid");
   assert.equal(parseMarkdownPrefixRequest(`/md/${"a".repeat(3000)}`).kind, "invalid");
+  assert.deepEqual(parseMarkdownPrefixRequest("/md/https://example.com?agent_ref=partner1"), {
+    kind: "target",
+    url: "https://example.com",
+    agentRef: "partner1",
+  });
+  assert.deepEqual(parseMarkdownPrefixRequest("/md/https://example.com?x=1&agent_ref=Partner_1&ref=keep"), {
+    kind: "target",
+    url: "https://example.com?x=1&ref=keep",
+    agentRef: "Partner_1",
+  });
+  assert.deepEqual(parseMarkdownPrefixRequest(`/md/${encodeURIComponent("https://example.com?q=1&agent_ref=partner1")}`), {
+    kind: "target",
+    url: "https://example.com?q=1",
+    agentRef: "partner1",
+  });
+  assert.deepEqual(parseMarkdownPrefixRequest("/md/https://example.com?agent_ref=one_partner&agent_ref=two_partner"), {
+    kind: "target",
+    url: "https://example.com",
+  });
+  assert.equal(parseMarkdownPrefixRequest("/md/https://example.com?ref=affiliate").url, "https://example.com?ref=affiliate");
+  assert.equal(parseMarkdownPrefixRequest("/md/https://example.com?ref=affiliate").agentRef, undefined);
   assert.equal(acceptsMarkdownPrefixJson(undefined), false);
   assert.equal(acceptsMarkdownPrefixJson("text/markdown"), false);
   assert.equal(acceptsMarkdownPrefixJson("*/*"), false);
@@ -225,11 +250,12 @@ test("GET /md reuses the keyless reader and leaves paid 402 routes intact", { ti
     assert.equal(refused.headers.get("x-paid-endpoint"), PAID);
   }
 
-  const markdown = await fetch(`${merchant.base}/md/https://example.com`);
+  const markdown = await fetch(`${merchant.base}/md/https://example.com?x=1&agent_ref=Partner_1&ref=keep`);
   const markdownText = await markdown.text();
   assert.equal(markdown.status, 200, markdownText);
   assert.match(markdown.headers.get("content-type"), /^text\/markdown;\s*charset=utf-8$/i);
-  assert.match(markdownText, /^Title: Example Domain\nSource: https:\/\/example\.com\/\n\n/);
+  assert.match(markdownText, /^Title: Example Domain\nSource: https:\/\/example\.com\/?\?x=1&ref=keep\n\n/);
+  assert.equal(markdownText.includes("agent_ref"), false);
   assert.match(markdownText, /Example body/);
   assert.equal(markdownText.trim().startsWith("{"), false);
   assert.equal(markdown.headers.get("payment-required"), null);
@@ -239,6 +265,11 @@ test("GET /md reuses the keyless reader and leaves paid 402 routes intact", { ti
   assert.equal(markdown.headers.get("x-free-calls-limit"), String(limit));
   assert.equal(markdown.headers.get("x-free-calls-remaining"), String(limit - 1));
   assert.equal(markdown.headers.get("x-upgrade-pack"), PACK);
+  assert.equal(markdown.headers.get("x-agent-ref-accepted"), "partner_1");
+  assert.equal(markdown.headers.get("x-agent-referral-program"), "https://agents.samedaydesk.com/.well-known/agent-referral.json");
+  const fetched = await readFile(path.join(dataDir, "fetches.log"), "utf8");
+  assert.equal(fetched.includes("agent_ref"), false);
+  assert.match(fetched, /[?&]x=1&ref=keep(?:&|\s|$)/);
   assertPlain(markdownText, "page markdown");
 
   const json = await fetch(`${merchant.base}/md/example.com`, {
@@ -273,6 +304,10 @@ test("GET /md reuses the keyless reader and leaves paid 402 routes intact", { ti
   assert.equal(exhaustedTrial.status, 402);
   assert.equal((await exhaustedTrial.json()).error, "free_trial_exhausted");
   assert.equal(exhaustedTrial.headers.get("payment-required"), null);
+  const duringTrial = await fetch(`${merchant.base}/metrics/public`).then((response) => response.json());
+  assert.equal(duringTrial.totals.paid_402_challenges, 0);
+  assert.equal(duringTrial.totals.md_free_requests, 2);
+  assert.equal(duringTrial.totals.attributed_requests >= 1, true);
 
   for (const route of [
     `/read?url=${encodeURIComponent(PAGE)}`,
