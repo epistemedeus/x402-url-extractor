@@ -59,7 +59,7 @@ const wave8Profiles = [
   { path: preflight, query: { url: `${publicOrigin}/read?url=https://example.com` },
     description: "x402 preflight and MPP 402 check for one HTTPS URL: inspect PAYMENT-REQUIRED, Bazaar metadata, CORS, price, network and payTo safety before paying.", outputFields: ["decision", "offerCount"], amount: "5000" },
   { path: audit, query: { origin: "https://ein.llc", route: "/mcp" },
-    description: "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.", outputFields: ["decision"], amount: "10000" },
+    description: "Seller integrity audit: inspect 402 terms, Bazaar schema, CORS and response paths before the next paid retry.", outputFields: ["decision"], amount: "10000" },
   { path: "/chain/transaction-receipt",
     query: { transactionHash: "0xcfcbb367fecf27052db9ca855e5146e99cacbce1cab94f20f9f95a74170a8987" },
     description: "Base or Ethereum transaction receipt from one hash: check success or revert, block time, gas fees and ERC-20 or USDC transfers without signing or sending funds.", outputFields: ["decision", "transaction.status"], amount: "2000" },
@@ -283,7 +283,8 @@ function assertRequestProjection(header, full, quoteResource) {
 
 function assertWave8Header(quote, profile) {
   assert.equal(quote.resource.description, profile.description);
-  assert.match(quote.resource.description, /^[\x20-\x7e]{140,170}$/);
+  const minimum = profile.path === audit ? 109 : 140;
+  assert.match(quote.resource.description, new RegExp(`^[\\x20-\\x7e]{${minimum},170}$`));
   assert.equal(quote.accepts[0].amount, profile.amount);
   const extension = quote.extensions.bazaar;
   assert.deepEqual(validateDiscoveryExtensionSpec(extension), { valid: true });

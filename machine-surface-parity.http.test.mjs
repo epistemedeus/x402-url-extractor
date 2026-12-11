@@ -84,14 +84,14 @@ async function checkAuditQuote(base, route, t) {
   assert.equal(quote.resource.url, base + route);
   const { description, ...resource } = quote.resource;
   const { description: bodyDescription, ...bodyResource } = legacy.resource;
-  assert.equal(description, "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.");
+  assert.equal(description, "Seller integrity audit: inspect 402 terms, Bazaar schema, CORS and response paths before the next paid retry.");
   assert.deepEqual(bodyResource, resource);
   assert.equal(typeof bodyDescription, "string");
   assert.ok(bodyDescription.length > description.length);
   assert.deepEqual(quote.accepts.map(exactPaymentTerm), [{
     scheme: "exact", network: "eip155:8453", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
     amount: "10000", payTo: "0x8904df3de6dfee6a7c8cc38619d2f17806213cee", maxTimeoutSeconds: 300,
-    extra: { name: "USD Coin", version: "2" },
+    extra: { name: "USD Coin", version: "2", decimals: 6 },
   }]);
   assert.equal(legacy.accepts[0].maxAmountRequired, quote.accepts[0].amount);
   assert.deepEqual(validatePaymentRequiredHeader(encoded), { valid: true, errors: [] });
@@ -193,6 +193,7 @@ function exactPaymentTerm(requirement) {
     extra: {
       name: requirement.extra?.name,
       version: requirement.extra?.version,
+      ...(Number.isInteger(requirement.extra?.decimals) ? { decimals: requirement.extra.decimals } : {}),
       ...(requirement.extra?.verifyingContract !== undefined
         ? { verifyingContract: canonicalAddress(requirement.extra.verifyingContract) }
         : {}),
@@ -721,6 +722,12 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
       challenge.accepts.map(exactPaymentTerm).sort((left, right) => left.network.localeCompare(right.network)),
       item.accepts.map(exactPaymentTerm).sort((left, right) => left.network.localeCompare(right.network)),
     );
+    for (const accept of challenge.accepts) {
+      if (canonicalAddress(accept.asset) !== "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") continue;
+      if (accept.extra?.name !== "USD Coin") continue;
+      assert.equal(accept.extra.decimals, 6, `${item.resource.routeTemplate} extra.decimals`);
+      assert.equal(accept.extra.version, "2");
+    }
   }
 
   const llmsRoutes = parseLlmsPaidRoutes(llms).map((entry) => entry.route);

@@ -32,7 +32,7 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
 // MPP descriptions remain owned by the route declarations.
 const headerDescriptions = Object.freeze({
   [PAYMENT_OFFER_PREFLIGHT_PATH]: "x402 preflight and MPP 402 check for one HTTPS URL: inspect PAYMENT-REQUIRED, Bazaar metadata, CORS, price, network and payTo safety before paying.",
-  "/commerce/seller-integrity-audit": "x402 and MPP seller integrity audit for one paid route: inspect 402 terms, Bazaar schema, CORS and required response paths before the next paid retry.",
+  "/commerce/seller-integrity-audit": "Seller integrity audit: inspect 402 terms, Bazaar schema, CORS and response paths before the next paid retry.",
   "/chain/transaction-receipt": "Base or Ethereum transaction receipt from one hash: check success or revert, block time, gas fees and ERC-20 or USDC transfers without signing or sending funds.",
   "/commerce/contract-qualified-search": "Contract-qualified API search for x402 and MPP buyers: find paid routes with required JSON output paths, price limits and machine-buyable response contracts.",
   "/distribution/agent-surface-budget-audit": "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.",
