@@ -15,7 +15,7 @@ import {
 import { createCreditPackStore, resolveCreditTokenSecret } from "./credit-pack.mjs";
 
 test("buyer copy leads with the search phrases and stays inside the header budget", () => {
-  assert.match(READ_HEADER_DESCRIPTION, /^[\x20-\x7e]{140,170}$/);
+  assert.match(READ_HEADER_DESCRIPTION, /^[\x20-\x7e]{147,160}$/);
   assert.equal(READ_HEADER_DESCRIPTION.startsWith(REVENUE_ROUTES[0].descriptionPrefix), true);
   assert.equal(READ_BUYER_DESCRIPTION.startsWith(REVENUE_ROUTES[0].descriptionPrefix), true);
   assert.equal(EXTRACT_BUYER_DESCRIPTION.startsWith(REVENUE_ROUTES[1].descriptionPrefix), true);

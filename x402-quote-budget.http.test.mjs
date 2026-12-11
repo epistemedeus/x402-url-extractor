@@ -68,7 +68,7 @@ const wave8Profiles = [
   { path: surface, query: { origin: "https://ein.llc" }, exactRoute: `${surface}?origin=https://ein.llc`,
     description: "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.", outputFields: ["decision"], amount: "10000" },
   { path: "/read", query: { url: "https://example.com" },
-    description: "Fetch any public web page as clean LLM-ready Markdown from one public URL. Returns bounded readable text, source status, and truncation details without JavaScript.", outputFields: ["url", "markdown"], amount: "50000" },
+    description: "Fetch any public web page as clean LLM-ready Markdown from one URL. Returns bounded readable text, source status, and truncation details without JavaScript.", outputFields: ["url", "markdown"], amount: "50000" },
 ];
 const complete = [
   ["extract", resource(extract, { url: "https://example.com" })],

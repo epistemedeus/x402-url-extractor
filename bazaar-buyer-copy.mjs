@@ -18,7 +18,7 @@ export const EXTRACT_TAGS = Object.freeze(["web", "extract", "markdown", "json-l
 export const ENRICH_TAGS = Object.freeze(["company", "enrich", "domain", "b2b", "research"]);
 export const CREDIT_PACK_TAGS = Object.freeze(["credits", "web", "markdown", "extract", "prepaid"]);
 
-export const READ_HEADER_DESCRIPTION = "Fetch any public web page as clean LLM-ready Markdown from one public URL. Returns bounded readable text, source status, and truncation details without JavaScript.";
+export const READ_HEADER_DESCRIPTION = "Fetch any public web page as clean LLM-ready Markdown from one URL. Returns bounded readable text, source status, and truncation details without JavaScript.";
 export const READ_BUYER_DESCRIPTION = "Fetch any public web page as clean LLM-ready Markdown. Bounded no-JavaScript HTTP capture with source status, headings, links, and truncation. Missing discussion text is not proof of absence.";
 export const EXTRACT_BUYER_DESCRIPTION = `Extract structured text, JSON-LD, headings, links, prices, and emails from any public URL. No JavaScript; 12-second timeout; 3 MB cap. Check ok, sourceOk, status, error, and capture. Set textExcerptLimitChars to adjust the excerpt. ${EXTRACT_EXCERPT_OPTION_DESCRIPTION} Use /read for Markdown.`;
 export const ENRICH_BUYER_DESCRIPTION = "Enrich any company domain into a structured card: identity, tech stack, contact surface, DNS, and AI readiness. Public web only: keywords, social profiles, email infrastructure, and a readiness score. No account, API key, or subscription.";
