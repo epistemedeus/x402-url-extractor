@@ -164,7 +164,8 @@ function forbiddenKey(name) {
 
 function assertSafeAttributionValue(value) {
   if (typeof value !== "string") return;
-  if (value.includes("@") || ATTRIBUTION_IPV4_RE.test(value) || ATTRIBUTION_WALLET_RE.test(value)) {
+  const normalized = value.normalize("NFKC");
+  if (normalized.includes("@") || ATTRIBUTION_IPV4_RE.test(normalized) || ATTRIBUTION_WALLET_RE.test(normalized)) {
     throw new AttributionError("attribution_value_pii");
   }
 }
@@ -515,7 +516,7 @@ export function applyStripeCheckoutAttribution(params, fields) {
         ...(params && params.invoice_creation),
         invoice_data: {
           ...(params && params.invoice_creation && params.invoice_creation.invoice_data),
-          metadata: { ...dual.invoice_creation.invoice_data.metadata },
+          metadata: mergeMetadata(params && params.invoice_creation && params.invoice_creation.invoice_data),
         },
       },
     };

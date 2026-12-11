@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -207,7 +207,6 @@ test("SEP-2127 cards, ai-catalog, stable lastUpdated, and every paid 402 stay in
       method, route: action.route, valueBytes, lineBytes: block.lineBytes, blockBytes: block.headerBlockBytes,
     });
   }
-  await writeFile("/tmp/wave2-402-bytes.json", JSON.stringify(measurements, null, 2));
   assert.ok(measurements.length >= 20);
 
   const refused = await fetch(base + "/mcp", {

@@ -147,7 +147,7 @@ test("directory keys, attribution aliases, and checkout metadata fail closed", (
     assert.throws(() => applyStripeCheckoutAttribution({ mode: "payment" }, { ...fields, [key]: value }),
       (error) => error instanceof AttributionError && error.code === "forbidden_pii");
   }
-  for (const value of ["buyer@example.com", "203.0.113.10", `0x${"ab".repeat(20)}`]) {
+  for (const value of ["buyer@example.com", "buyer\uFF20example.com", "203.0.113.10", `0x${"ab".repeat(20)}`]) {
     assert.throws(() => applyStripeCheckoutAttribution({ mode: "payment" }, { ...fields, attr_landing: value }),
       (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
   }
@@ -155,6 +155,7 @@ test("directory keys, attribution aliases, and checkout metadata fail closed", (
   const checkout = applyStripeCheckoutAttribution({
     mode: "payment",
     payment_intent_data: { transfer_group: "order-7", metadata: { order_id: "order-7", receipt: "kept" } },
+    invoice_creation: { invoice_data: { metadata: { invoice_note: "kept" } } },
     subscription_data: { metadata: { plan: "annual" } },
   }, fields);
   assert.equal(checkout.payment_intent_data.transfer_group, "order-7");
@@ -162,6 +163,8 @@ test("directory keys, attribution aliases, and checkout metadata fail closed", (
   assert.equal(checkout.payment_intent_data.metadata.receipt, "kept");
   assert.equal(checkout.payment_intent_data.metadata.attr_first, "landing");
   assert.equal(checkout.payment_intent_data.metadata.hop, "1");
+  assert.equal(checkout.invoice_creation.invoice_data.metadata.invoice_note, "kept");
+  assert.equal(checkout.invoice_creation.invoice_data.metadata.attr_first, "landing");
   const subscription = applyStripeCheckoutAttribution({
     mode: "subscription",
     subscription_data: { metadata: { seat_count: "3" } },
