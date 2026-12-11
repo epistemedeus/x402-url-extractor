@@ -87,3 +87,64 @@ test("fails closed on invalid addresses and upstream errors", async () => {
     /schema changed/,
   );
 });
+
+test("AssetPrice selection keeps usd and omits unsupported timestamp", async () => {
+  let query = "";
+  const result = await morphoPosition(ADDRESS, {
+    shocks: [-10],
+    rpcCheck: false,
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      query = body.query;
+      const assetPrices = [...query.matchAll(/price\s*\{([^}]*)\}/g)].map((match) => match[1].trim());
+      if (assetPrices.some((fields) => /\btimestamp\b/.test(fields))) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            errors: [{ message: 'Cannot query field "timestamp" on type "AssetPrice".' }],
+          }),
+        };
+      }
+      return mockFetch({
+        data: {
+          marketPositions: {
+            items: [{
+              healthFactor: 1.6,
+              priceVariationToLiquidationPrice: -0.375,
+              market: {
+                marketId: `0x${"1".repeat(64)}`,
+                lltv: "800000000000000000",
+                irmAddress: `0x${"5".repeat(40)}`,
+                loanAsset: { address: `0x${"2".repeat(40)}`, symbol: "USDC", decimals: 6, price: { usd: 1 } },
+                collateralAsset: { address: `0x${"3".repeat(40)}`, symbol: "COL", decimals: 18, price: { usd: 2 } },
+                oracle: { address: `0x${"4".repeat(40)}` },
+                state: { timestamp: 1786218000, price: "2000000000000000000000000" },
+              },
+              state: {
+                timestamp: 1786218000,
+                collateral: "1000000000000000000000",
+                collateralUsd: 2000,
+                borrowAssets: "1000000000",
+                borrowAssetsUsd: 1000,
+                supplyAssets: "0",
+                supplyAssetsUsd: 0,
+                borrowShares: "1000000000",
+              },
+            }],
+            pageInfo: { count: 1, countTotal: 1, limit: 100, skip: 0 },
+          },
+        },
+      })(url, options);
+    },
+  });
+
+  assert.equal(query.includes("price { usd timestamp }"), false);
+  assert.equal(query.includes("loanAsset { address symbol decimals price { usd } }"), true);
+  assert.equal(query.includes("collateralAsset { address symbol decimals price { usd } }"), true);
+  assert.equal(query.includes("state { timestamp price }"), true);
+  assert.equal(result.ok, true);
+  assert.equal(result.positions[0].assets.loan.usdPrice, 1);
+  assert.equal(result.positions[0].assets.collateral.usdPrice, 2);
+  assert.equal(result.positions[0].oracle.indexedAt, new Date(1786218000 * 1000).toISOString());
+});
