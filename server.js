@@ -1698,7 +1698,7 @@ function erc8004RegistrationDocument(base) {
     ...base,
     type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
     services,
-    registrations: [],
+    registrations: Array.isArray(base.registrations) ? base.registrations : [],
   };
 }
 
@@ -2098,7 +2098,7 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       },
       "/.well-known/glama.json": { get: { summary: "Project-owned Glama connector maintainer verification.", responses: { "200": { description: "Glama connector verification" } } } },
       "/.well-known/x402-verification.json": { get: { summary: "Public server-ownership proof for the x402.jobs resource registry.", responses: { "200": { description: "x402.jobs ownership verification" } } } },
-      "/.well-known/agent-registration.json": { get: { summary: "ERC-8004 registration metadata. registrations is an empty array until an on-chain agent id is published. Services link the MCP server card, OpenAPI 3.1, and the AI catalog.", responses: { "200": { description: "ERC-8004 registration document with service endpoints and an empty registrations array" } } } },
+      "/.well-known/agent-registration.json": { get: { summary: "ERC-8004 registration metadata. registrations repeats minted agent ids and is empty when none are published. Services link the MCP server card, OpenAPI 3.1, and the AI catalog.", responses: { "200": { description: "ERC-8004 registration document with service endpoints and minted registrations" } } } },
       "/.well-known/agent-payment-policy-service-deployment.json": { get: { summary: "Signed short-lived binding from the ERC-8004 agent wallet to the canonical SameDayDesk origin, exact paid routes, and exact x402 and MPP settlement identities.", responses: { "200": { description: "Ed25519 JWS deployment statement plus public identity pointers" } } } },
       "/.well-known/agent-payment-policy-service-deployment.pem": { get: { summary: "Ed25519 public key whose raw 32-byte value is the ERC-8004 operational Solana wallet.", responses: { "200": { description: "PEM-encoded Ed25519 public key" } } } },
       "/schemas/wallet-policy-conformance-v1.json": { get: { summary: "Free canonical case matrix and JSON Schemas for the wallet-policy conformance product.", responses: { "200": { description: "Versioned credential-free wallet-policy conformance contract" } } } },

@@ -10,11 +10,83 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { keccak256Hex, keccak256Prefixed, writeErc8004Json } from "./keccak256.mjs";
+import { buildSolanaAgentRegistration } from "./solana-agent-registration.mjs";
 import { unsignedFacilitator } from "./test/fixtures/unsigned-facilitator.mjs";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const host = "agents.samedaydesk.com";
+const canonicalOrigin = `https://${host}`;
+const unmintedOrigin = "https://agents.samedaydesk.com.example";
+const solanaAsset = "9xQeWvG816bUx9EPfEZrjB7XbVjMLHcnmvheqnzzUNNu";
 const fox = "The quick brown fox jumps over the lazy dog";
+
+function mintedRegistrations(publicUrl, agentAsset) {
+  const built = buildSolanaAgentRegistration({
+    publicUrl,
+    ...(agentAsset ? { agentAsset } : {}),
+  });
+  return Array.isArray(built.registrations) ? built.registrations : [];
+}
+
+function agentIds(value, found = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) agentIds(item, found);
+    return found;
+  }
+  if (value && typeof value === "object") {
+    if (Object.hasOwn(value, "agentId")) found.push(value.agentId);
+    for (const child of Object.values(value)) agentIds(child, found);
+  }
+  return found;
+}
+
+async function bootMerchant(t, { publicUrl, agentAsset, unmintedOrigin = false } = {}) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "erc8004-readiness-"));
+  const port = await unusedPort();
+  const facilitator = await unsignedFacilitator(t);
+  const child = spawn(process.execPath, [
+    ...(unmintedOrigin ? ["--import", "./test/erc8004-unminted-origin-register.mjs"] : []),
+    "server.js",
+  ], {
+    cwd,
+    env: {
+      PATH: process.env.PATH,
+      ...facilitator,
+      PORT: String(port),
+      PUBLIC_URL: publicUrl,
+      COMMERCE_DATA_DIR: dataDir,
+      COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
+      MPP_SECRET_KEY: "",
+      ...(agentAsset ? { SOLANA_AGENT_ASSET: agentAsset } : {}),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
+      await exited;
+    }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 25_000);
+    const onData = (chunk) => {
+      output = `${output}${chunk}`.slice(-20_000);
+      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (25 paid tools)")) return;
+      clearTimeout(timer);
+      resolve();
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`startup exited: code=${code} signal=${signal}\n${output.slice(-4000)}`));
+    });
+  });
+  return `http://127.0.0.1:${port}`;
+}
 
 function unusedPort() {
   return new Promise((resolve, reject) => {
@@ -63,48 +135,8 @@ test("ERC-8004 response hash covers the exact JSON bytes and stays out of the bo
   assert.equal(res.getHeader("Content-Type"), "application/json; charset=utf-8");
 });
 
-test("registration document and conformance probes stay free of a fabricated agent id", { timeout: 60_000 }, async (t) => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), "erc8004-readiness-"));
-  const port = await unusedPort();
-  const facilitator = await unsignedFacilitator(t);
-  const child = spawn(process.execPath, ["server.js"], {
-    cwd,
-    env: {
-      PATH: process.env.PATH,
-      ...facilitator,
-      PORT: String(port),
-      PUBLIC_URL: `https://${host}`,
-      COMMERCE_DATA_DIR: dataDir,
-      COMMERCE_RECONCILIATION_INTERVAL_MS: "86400000",
-      MPP_SECRET_KEY: "",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      child.kill("SIGTERM");
-      await exited;
-    }
-    await rm(dataDir, { recursive: true, force: true });
-  });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 25_000);
-    const onData = (chunk) => {
-      output = `${output}${chunk}`.slice(-20_000);
-      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (25 paid tools)")) return;
-      clearTimeout(timer);
-      resolve();
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      reject(new Error(`startup exited: code=${code} signal=${signal}\n${output.slice(-4000)}`));
-    });
-  });
-  const base = `http://127.0.0.1:${port}`;
+test("canonical origin preserves minted Base registrations verbatim", { timeout: 60_000 }, async (t) => {
+  const base = await bootMerchant(t, { publicUrl: canonicalOrigin });
   const registration = await fetch(`${base}/.well-known/agent-registration.json`);
   const text = await registration.text();
   const document = JSON.parse(text);
@@ -115,13 +147,16 @@ test("registration document and conformance probes stay free of a fabricated age
   const etag = registration.headers.get("etag");
   assert.equal(etag, `"${createHash("sha256").update(text).digest("hex")}"`);
   assert.equal(document.type, "https://eips.ethereum.org/EIPS/eip-8004#registration-v1");
-  assert.deepEqual(document.registrations, []);
-  assert.equal(text.includes("agentId"), false);
+  assert.deepEqual(document.registrations, mintedRegistrations(canonicalOrigin));
+  assert.deepEqual(document.registrations, [{
+    agentId: 60634,
+    agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432",
+  }]);
   assert.equal(Object.hasOwn(document, "responseHash"), false);
   const endpoints = new Set(document.services.map((service) => service.endpoint));
-  assert.equal(endpoints.has(`https://${host}/mcp/server-card`), true);
-  assert.equal(endpoints.has(`https://${host}/openapi.json`), true);
-  assert.equal(endpoints.has(`https://${host}/.well-known/ai-catalog.json`), true);
+  assert.equal(endpoints.has(`${canonicalOrigin}/mcp/server-card`), true);
+  assert.equal(endpoints.has(`${canonicalOrigin}/openapi.json`), true);
+  assert.equal(endpoints.has(`${canonicalOrigin}/.well-known/ai-catalog.json`), true);
   assert.equal(document.services.find((service) => service.name === "OpenAPI").version, "3.1.0");
   const head = await fetch(`${base}/.well-known/agent-registration.json`, { method: "HEAD" });
   assert.equal(head.status, 200);
@@ -149,4 +184,32 @@ test("registration document and conformance probes stay free of a fabricated age
     assert.ok(operation["x-payment-info"].offers.length > 0);
     assert.equal(openapi.openapi, "3.1.0");
   }
+});
+
+test("canonical origin keeps the Solana asset beside the minted Base registration", { timeout: 60_000 }, async (t) => {
+  const base = await bootMerchant(t, { publicUrl: canonicalOrigin, agentAsset: solanaAsset });
+  const registration = await fetch(`${base}/.well-known/agent-registration.json`);
+  const document = await registration.json();
+  assert.equal(registration.status, 200);
+  assert.deepEqual(document.registrations, mintedRegistrations(canonicalOrigin, solanaAsset));
+  assert.equal(document.registrations[0].agentId, solanaAsset);
+  assert.equal(document.registrations[1].agentId, 60634);
+  assert.equal(document.registrations[1].agentRegistry, "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432");
+});
+
+test("an unminted origin publishes an empty registrations array", { timeout: 60_000 }, async (t) => {
+  const base = await bootMerchant(t, { publicUrl: unmintedOrigin, unmintedOrigin: true });
+  const registration = await fetch(`${base}/.well-known/agent-registration.json`);
+  const text = await registration.text();
+  const document = JSON.parse(text);
+  assert.equal(registration.status, 200);
+  assert.deepEqual(document.registrations, []);
+  assert.deepEqual(mintedRegistrations(unmintedOrigin), []);
+  assert.deepEqual(agentIds(document), []);
+  assert.equal(text.includes("60634"), false);
+  assert.equal(text.includes(solanaAsset), false);
+  const endpoints = new Set(document.services.map((service) => service.endpoint));
+  assert.equal(endpoints.has(`${unmintedOrigin}/mcp/server-card`), true);
+  assert.equal(endpoints.has(`${unmintedOrigin}/openapi.json`), true);
+  assert.equal(endpoints.has(`${unmintedOrigin}/.well-known/ai-catalog.json`), true);
 });

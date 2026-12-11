@@ -222,8 +222,10 @@ test("SEP-2127 cards, ai-catalog, stable lastUpdated, and every paid 402 stay in
   assert.match(registration.headers.get("etag") || "", /^"[0-9a-f]{64}"$/);
   const registrationDocument = JSON.parse(registrationText);
   assert.equal(registrationDocument.type, "https://eips.ethereum.org/EIPS/eip-8004#registration-v1");
-  assert.deepEqual(registrationDocument.registrations, []);
-  assert.equal(registrationText.includes("agentId"), false);
+  assert.deepEqual(registrationDocument.registrations, [{
+    agentId: 60634,
+    agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432",
+  }]);
   assert.equal(registration.headers.get("x-erc8004-response-hash"), null);
   assert.equal(Object.hasOwn(registrationDocument, "responseHash"), false);
   const registrationEndpoints = new Set(registrationDocument.services.map((service) => service.endpoint));
