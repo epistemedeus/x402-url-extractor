@@ -7,8 +7,13 @@
   "balanceIsSettlement": false,
   "finiteAtomic": "680000",
   "remainingAfterFiniteAtomic": "42000",
-  "deployment": "7e8271a4",
-  "source": "0217bd22e9283b14722594faae102c44cd754aee",
+  "deployment": "008468c8-3ff3-437c-b95d-6fb18e71fa5f",
+  "deploymentSucceededAt": "2026-12-11T15:32:34Z",
+  "source": "9a8d817f1176d484233b77d03cd8e89362957b1f",
+  "historicalDeployment": "7e8271a4",
+  "historicalSource": "0217bd22e9283b14722594faae102c44cd754aee",
+  "signedCalls": 0,
+  "paidCalls": 0,
   "facilitator": "cdp",
   "facilitatorUrl": "https://api.cdp.coinbase.com/platform/v2/x402",
   "network": "eip155:8453",
@@ -35,9 +40,9 @@
   "adapter": [
     {
       "path": "checklist.mjs",
-      "bytes": 8779,
-      "sha256": "db9c257662f82d12591d9657e842f623cdd00b979559aba70ecdaa5cedd3ec6c",
-      "gitBlob": "bc9479c4f9010fb062c181b6f77ca738feb61322"
+      "bytes": 9890,
+      "sha256": "13bba74a2e14d0c401c096e42da7147215478191daa5c23d6cef4092f650d965",
+      "gitBlob": "3a10f9f13d05a64ead8369d2a8c8bf5388dc5378"
     },
     {
       "path": "finite-adapter.mjs",
@@ -47,9 +52,9 @@
     },
     {
       "path": "finite-adapter.test.mjs",
-      "bytes": 13746,
-      "sha256": "299d65dcf2a7d21491046d7e1a9bdeaaf81530323578f2651c89ac1f69a00cdf",
-      "gitBlob": "2a67f292a9da4c5c28de8d208665a4a7155fe3f9"
+      "bytes": 14417,
+      "sha256": "f1be3d33fa02e9c9d694b8096243cca0272027c89c9ffffbdcb77390dbc27605",
+      "gitBlob": "2df27e9b92f017e69df5bd9aa4b425f4c6f94253"
     },
     {
       "path": "owner-canary-policy.mjs",

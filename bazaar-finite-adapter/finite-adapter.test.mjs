@@ -156,6 +156,15 @@ test("explicit useful subset stays inside 722000 and drops placeholders", () => 
   assert.equal(scope.finiteSubset.some((row) => SETTLED_PATHS.has(new URL(row.resource).pathname)), false);
   assert.equal(plan().settledAtomic, "43000");
   assert.equal(scope.balanceIsSettlement, false);
+  assert.equal(scope.deployment, "008468c8-3ff3-437c-b95d-6fb18e71fa5f");
+  assert.equal(scope.source, "9a8d817f1176d484233b77d03cd8e89362957b1f");
+  assert.equal(scope.historicalDeployment.removed, true);
+  assert.equal(scope.historicalDeployment.deployment, "7e8271a4");
+  assert.equal(scope.signedCalls, 0);
+  assert.equal(scope.paidCalls, 0);
+  assert.equal(scope.excludedNewOffers.map((row) => row.route).join(","), "/conformance/sep2127-audit,/conformance/x402-budget-audit");
+  assert.equal(scope.routes.some((row) => row.resource.includes("/conformance/")), false);
+  assert.equal(scope.finiteSubset.some((row) => row.resource.includes("/conformance/")), false);
 });
 
 test("existing signer is called once only inside the balance prefix", async () => {

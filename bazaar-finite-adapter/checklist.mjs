@@ -7,17 +7,36 @@
 
 import { executeFiniteCall } from "./finite-adapter.mjs";
 
-export const SOURCE_FACT = Object.freeze({
+export const HISTORICAL_DEPLOYMENT = Object.freeze({
   deployment: "7e8271a4",
   source: "0217bd22e9283b14722594faae102c44cd754aee",
+  removed: true,
+  finiteAtomic: "680000",
+});
+
+export const SOURCE_FACT = Object.freeze({
+  deployment: "008468c8-3ff3-437c-b95d-6fb18e71fa5f",
+  deploymentSucceededAt: "2026-12-11T15:32:34Z",
+  source: "9a8d817f1176d484233b77d03cd8e89362957b1f",
+  sourceBranch: "master",
+  mergedPullRequest: 321,
   facilitator: "cdp",
   facilitatorUrl: "https://api.cdp.coinbase.com/platform/v2/x402",
   balanceAtomic: "722000",
+  balanceAdmission: "last_read_until_fresh",
   ethAtomic: "0",
   unresolvedSends: 0,
+  signedCalls: 0,
+  paidCalls: 0,
   internalQaTokenPresent: true,
   balanceIsSettlement: false,
 });
+
+/** Present on 9a8d817. Not part of the already-authorized round. */
+export const EXCLUDED_NEW_OFFERS = Object.freeze([
+  { route: "/conformance/sep2127-audit", amountAtomic: "50000", price: "$0.05", required: ["url"] },
+  { route: "/conformance/x402-budget-audit", amountAtomic: "50000", price: "$0.05", required: ["url"] },
+]);
 
 export const FACILITATOR = SOURCE_FACT.facilitatorUrl;
 export const NETWORK = "eip155:8453";
@@ -93,8 +112,10 @@ const SETTLED_PATHS = new Set([
  */
 export function scopeFiniteRound(fact = SOURCE_FACT) {
   if (fact.balanceIsSettlement !== false) throw new Error("balance_is_not_a_settlement");
+  if (fact.signedCalls !== 0 || fact.paidCalls !== 0) throw new Error("no_signature_or_payment");
   if (fact.unresolvedSends !== 0) throw new Error("unresolved_sends_present");
   if (fact.facilitator !== "cdp") throw new Error("facilitator_not_cdp");
+  if (fact.balanceAdmission !== "last_read_until_fresh") throw new Error("balance_needs_fresh_admission");
   if (UNPAID_ROUTES.length !== 16) throw new Error("unpaid_route_count");
   const signerScope = UNPAID_ROUTES.filter((row) => row.signer === "admit");
   const refused = UNPAID_ROUTES.filter((row) => row.signer !== "admit");
@@ -108,7 +129,12 @@ export function scopeFiniteRound(fact = SOURCE_FACT) {
   if (BigInt(finiteAtomic) > BigInt(fact.balanceAtomic)) throw new Error("finite_subset_exceeds_balance");
   return {
     deployment: fact.deployment,
+    deploymentSucceededAt: fact.deploymentSucceededAt,
     source: fact.source,
+    historicalDeployment: HISTORICAL_DEPLOYMENT,
+    signedCalls: 0,
+    paidCalls: 0,
+    excludedNewOffers: EXCLUDED_NEW_OFFERS,
     facilitator: fact.facilitator,
     balanceAtomic: fact.balanceAtomic,
     ethAtomic: fact.ethAtomic,
