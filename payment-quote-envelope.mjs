@@ -479,8 +479,6 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       ? getDiscoveryHeaderProfile(path, req.method)
       : undefined;
     const fitsOriginal = fitsHttp1Quote(this);
-    if (!headerDescription && !profile && fitsOriginal) return send.apply(this, arguments);
-
     const done = [callback, encoding, chunk].find(value => typeof value === "function");
     const encoded = this.getHeader(PAYMENT_REQUIRED);
     // A refused MPP credential can carry its ordinary MPP-only challenge.
@@ -495,11 +493,20 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       // An unreadable oversized quote follows the same unavailable response.
     }
     const { bazaar, ...paymentExtensions } = quote?.extensions ?? {};
+    const sendFittingQuote = () => {
+      // Circle Gateway writes a 402 body with no Bazaar extension. The header
+      // already carries it. Copy that extension into the body when the quote
+      // fits as sent. Bodies that already include it stay unchanged.
+      if (!bazaar) return send.apply(this, arguments);
+      const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
+      return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
+    };
     // MPP can furnish its own x402-shaped credential challenge. Its mppx
     // extension identifies that response, distinct from a Gateway Bazaar quote.
     if (fitsOriginal && !bazaar && Object.hasOwn(paymentExtensions, "mppx")) return send.apply(this, arguments);
+    if (!headerDescription && !profile && fitsOriginal) return sendFittingQuote();
     if (!headerDescription && fitsOriginal && (!bazaar || (!profile?.indexed && bazaar.schema?.properties?.output?.properties?.example?.properties))) {
-      return send.apply(this, arguments);
+      return sendFittingQuote();
     }
     if (headerDescription && quote) {
       const banner = this.getHeader("X-Powered-By");

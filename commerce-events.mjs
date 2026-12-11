@@ -200,6 +200,8 @@ const EXACT_ROUTES = new Map([
   ["/platforms", { route: "/platforms", kind: "discovery" }],
   ["/platforms/methodology", { route: "/platforms/methodology", kind: "discovery" }],
   ["/alerts", { route: "/alerts", kind: "discovery" }],
+  ["/try/read", { route: "/try/read", kind: "discovery" }],
+  ["/try/extract", { route: "/try/extract", kind: "discovery" }],
   ["/extract", { route: "/extract", kind: "paid" }],
   [EXTRACT_BATCH_PATH, { route: EXTRACT_BATCH_PATH, kind: "paid" }],
   ["/read", { route: "/read", kind: "paid" }],

@@ -929,10 +929,10 @@ already know settlement to `0x8904…3Cee` works.
 See `server.js`. Current package line (NOT the legacy flat `x402-express@1.x`):
 
 ```
-@x402/express     2.29.0   paymentMiddlewareFromHTTPServer, x402ResourceServer
-@x402/core        2.29.0   HTTPFacilitatorClient   (import from @x402/core/server)
-@x402/evm         2.29.0   ExactEvmScheme          (import from @x402/evm/exact/server)
-@x402/extensions  2.29.0   declareDiscoveryExtension (import from @x402/extensions/bazaar)
+@x402/express     2.34.0   paymentMiddlewareFromHTTPServer, x402ResourceServer
+@x402/core        2.34.0   HTTPFacilitatorClient   (import from @x402/core/server)
+@x402/evm         2.34.0   ExactEvmScheme          (import from @x402/evm/exact/server)
+@x402/extensions  2.34.0   declareDiscoveryExtension (import from @x402/extensions/bazaar)
 jose              6.2.3    CDP REST request authentication in merchant-facilitator.mjs
 mppx              0.8.15   native MPP EVM charge challenge, credential, and receipt support
 ```

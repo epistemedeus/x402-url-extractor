@@ -13,7 +13,7 @@ const cwd = path.dirname(fileURLToPath(import.meta.url));
 const PAYER = `0x${"2".repeat(40)}`;
 const PAY_TO = "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 const NETWORK = "eip155:8453";
-const PRICE_ATOMIC = "5000";
+const PRICE_ATOMIC = "50000";
 const MARKER = "later-discussion-marker";
 
 function unusedPort() {

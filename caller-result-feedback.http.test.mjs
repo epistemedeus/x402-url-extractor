@@ -26,7 +26,7 @@ import { PRODUCER_BASE_SHA, receiveOrdinaryDeliveryJoin, reportViolations } from
 const cwd = path.dirname(fileURLToPath(import.meta.url));
 const PAYER = `0x${"2".repeat(40)}`;
 const NETWORK = "eip155:8453";
-const PRICE_ATOMIC = "5000";
+const PRICE_ATOMIC = "50000";
 const WINDOW_START = "2026-01-01T00:00:00.000Z";
 const WINDOW_END = "2027-01-01T00:00:00.000Z";
 

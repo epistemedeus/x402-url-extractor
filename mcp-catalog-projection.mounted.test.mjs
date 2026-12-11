@@ -83,7 +83,7 @@ async function startMerchant(flags) {
   const dataDir = await mkdtemp(path.join(tmpdir(), "mcp-catalog-"));
   const facilitator = await startFacilitator();
   const port = await unusedPort();
-  const paidCount = 23 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0);
+  const paidCount = 26 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0);
   const child = spawn(process.execPath, ["--max-old-space-size=512", "server.js"], {
     cwd,
     env: {
@@ -369,7 +369,7 @@ test("the mounted funnel records real RPC outcomes, batches and authenticated QA
   assert.equal(unknown.status, 200);
   assert.equal((await unknown.json()).error.code, -32602);
   const current = await connectCurrent(`${merchant.base}/mcp`);
-  try { assert.equal((await current.client.listTools()).tools.length, 30); }
+  try { assert.equal((await current.client.listTools()).tools.length, 33); }
   finally { await current.close(); }
   const versionRefusal = await call(rpc("fixture-private-unsupported", "tools/list"), { "mcp-protocol-version": "2099-01-01" });
   assert.equal(versionRefusal.status, 400);

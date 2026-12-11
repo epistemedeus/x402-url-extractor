@@ -18,7 +18,7 @@
 //  - POST /mcp is exempt from the ordinary 16 KiB JSON parser. This route's
 //    parser is the authoritative MCP JSON-RPC byte limit.
 //
-// Payment calls use @x402/mcp@2.29.0. The streamable HTTP server SDK is
+// Payment calls use @x402/mcp@2.34.0. The streamable HTTP server SDK is
 // @modelcontextprotocol/sdk@1.32.2.
 
 import { pageChangeServiceOutcome } from "./page-change-http.mjs";

@@ -272,7 +272,7 @@ test("named-board read charges only a prepared observation on both rails", { tim
   assert.equal(Object.hasOwn(homepage.paidRoutes, `GET ${CAREERS_BOARD_PATH}`), false);
   assert.equal(mcpDescriptor.paidToolCount, 26);
   assert.equal(mcpDescriptor.toolCount, mcpDescriptor.tools.length);
-  assert.equal(mcpDescriptor.tools.filter((tool) => tool.charged).length, 25);
+  assert.equal(mcpDescriptor.tools.filter((tool) => tool.charged).length, 26);
   assert.equal(mcpDescriptor.freeTools.some((tool) => tool.name === "careers_board_cold" && tool.charged === false), true);
   assert.equal(mcpDescriptor.freeTools.some((tool) => tool.name === "recover_paid_result" && tool.charged === false), true);
   assert.match(llms, /\/data\/careers-board/);
