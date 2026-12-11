@@ -34,8 +34,8 @@ const POSITION_QUERY = `
         market {
           marketId
           lltv
-          loanAsset { address symbol decimals price { usd timestamp } }
-          collateralAsset { address symbol decimals price { usd timestamp } }
+          loanAsset { address symbol decimals price { usd } }
+          collateralAsset { address symbol decimals price { usd } }
           oracle { address }
           irmAddress
           state { timestamp price }
