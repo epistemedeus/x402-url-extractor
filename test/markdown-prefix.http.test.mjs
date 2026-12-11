@@ -230,7 +230,7 @@ test("GET /md reuses the keyless reader and leaves paid 402 routes intact", { ti
   assert.equal(markdown.status, 200, markdownText);
   assert.match(markdown.headers.get("content-type"), /^text\/markdown;\s*charset=utf-8$/i);
   assert.match(markdownText, /^Title: Example Domain\nSource: https:\/\/example\.com\/\n\n/);
-  assert.match(markdownText, /Example Domain/);
+  assert.match(markdownText, /Example body/);
   assert.equal(markdownText.trim().startsWith("{"), false);
   assert.equal(markdown.headers.get("payment-required"), null);
   assert.equal(markdown.headers.get("x-paid-endpoint"), PAID);
@@ -249,7 +249,7 @@ test("GET /md reuses the keyless reader and leaves paid 402 routes intact", { ti
   assert.match(json.headers.get("content-type"), /^application\/json\b/);
   assert.equal(jsonBody.ok, true);
   assert.equal(jsonBody.title, "Example Domain");
-  assert.match(jsonBody.markdown, /Example Domain/);
+  assert.match(jsonBody.markdown, /Example body/);
   assert.match(jsonBody.requestedUrl, /^https:\/\/example\.com\/?$/);
   assert.equal(json.headers.get("payment-required"), null);
   assert.equal(json.headers.get("x-free-calls-remaining"), String(limit - 2));
