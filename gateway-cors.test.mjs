@@ -302,7 +302,7 @@ test("live gateway preflight, discovery GET, and unpaid 402 stay intact", { time
   assert.match(a2aResult.headers.get("content-type"), /^application\/a2a\+json\b/);
   const a2aBody = await a2aResult.json();
   assert.equal(a2aBody.message.role, "ROLE_AGENT");
-  assert.equal(a2aBody.message.parts[0].data.actions.find((action) => action.route === "/extract").priceAtomicUsdc, "5000");
+  assert.equal(a2aBody.message.parts[0].data.actions.find((action) => action.route === "/extract").priceAtomicUsdc, "50000");
   const unsupported = await send("0.3");
   assert.equal(unsupported.status, 400);
   assert.equal(unsupported.headers.get("access-control-allow-origin"), "*");

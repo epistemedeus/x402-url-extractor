@@ -69,6 +69,27 @@ import {
   validateBazaarResourceMetadata,
 } from "./bazaar-resource-metadata.mjs";
 import {
+  CREDIT_PACK_DESCRIPTION,
+  CREDIT_PACK_PRICE_USD,
+  CREDIT_PACK_SKU,
+  ENRICH_BUYER_DESCRIPTION,
+  ENRICH_PRICE_USD,
+  EXTRACT_BUYER_DESCRIPTION,
+  EXTRACT_PRICE_USD,
+  READ_BUYER_DESCRIPTION,
+  READ_PRICE_USD,
+  REVENUE_ROUTES,
+} from "./bazaar-buyer-copy.mjs";
+import {
+  CREDIT_PACK_BALANCE_PATH,
+  CREDIT_PACK_PATH,
+  CREDIT_REMAINING_HEADER,
+  CREDIT_USAGE_HEADER,
+  createCreditPackStore,
+  creditPackOutputSchema,
+  CREDIT_PACK_OUTPUT_EXAMPLE,
+} from "./credit-pack.mjs";
+import {
   PAYMENT_IDENTIFIER,
   declarePaymentIdentifierExtension,
   paymentIdentifierResourceServerExtension,
@@ -387,7 +408,7 @@ import {
 import { z } from "zod";
 import { merchantInteger } from "./merchant-zod4-values.mjs";
 import { SERVICE_VERSION } from "./service-version.mjs";
-import { GATEWAY_MCP_SERVER_INFO, mountGatewayMcpCards } from "./mcp-server-card.mjs";
+import { GATEWAY_MCP_SERVER_INFO, mountGatewayMcpCards, publishGatewayPricedRoutes } from "./mcp-server-card.mjs";
 import { catalogClockSeconds } from "./x402-catalog-clock.mjs";
 import {
   agenticAttributionMiddleware, attributionErrorHandler, recordVerifiedX402Settlement,
@@ -411,20 +432,18 @@ const BUILDER_CODE_ROUTE_EXTENSIONS = X402_BUILDER_CODE
   ? { [BUILDER_CODE]: declareBuilderCodeExtension(X402_BUILDER_CODE) }
   : {};
 
-// Price per request (USDC). A 2026-08-11 brand-blind live-market screen found
-// directly competing extraction and Markdown routes concentrated around
-// $0.002-$0.008 and $0.005-$0.030 respectively. Keep the two low-cost commodity
-// routes at the shared $0.005 conversion-test price while preserving independent
-// environment overrides for every product. PRICE remains the generic fallback.
+// Price per request (USDC). Page reads and structured extracts are $0.05.
+// Company enrichment is $0.25. A $5 pack covers 100 reads or extracts.
+// Environment overrides stay available for every product. PRICE remains the
+// generic fallback.
 const PRICE = process.env.PRICE || "$0.05";
-const EXTRACT_PRICE = process.env.EXTRACT_PRICE || "$0.005";
-const READ_PRICE = process.env.READ_PRICE || "$0.005";
+const EXTRACT_PRICE = process.env.EXTRACT_PRICE || EXTRACT_PRICE_USD;
+const READ_PRICE = process.env.READ_PRICE || READ_PRICE_USD;
 const SCAN_PRICE = process.env.SCAN_PRICE || "$0.20";
 // SchemaForge: generates a paste-ready, corpus-tuned JSON-LD bundle + gap diff. Differentiated -> $0.25.
 const SCHEMAFORGE_PRICE = process.env.SCHEMAFORGE_PRICE || "$0.25";
-// Enrich: domain -> agent-ready company intelligence. ENRICHMENT is the #1 verified-earning x402 category
-// (volume model: cheap-per-call x high call-volume). Priced at the transacting micro-band -> $0.05.
-const ENRICH_PRICE = process.env.ENRICH_PRICE || "$0.05";
+// Enrich: domain -> structured company card. Priced above the page routes.
+const ENRICH_PRICE = process.env.ENRICH_PRICE || ENRICH_PRICE_USD;
 // Wallet-enrich: 0x address -> agent-ready on-chain profile (EOA/contract, native + token holdings,
 // token/NFT metadata, proxy + activity). Same ENRICHMENT category, aimed at the crypto-native agents who
 // actually transact USDC on Base. Priced at the proven micro-band to maximize first-paid-call odds -> $0.05.
@@ -743,6 +762,7 @@ const idempotencyReplay = createIdempotencyReplay({
   ]),
   routes: new Set([
     ...DEFAULT_PAID_ROUTES,
+    CREDIT_PACK_PATH,
     ...(einPrecheck ? [EIN_PRECHECK_PATH] : []),
     CAREERS_BOARD_PATH,
     ...(EXTRACT_BATCH_ENABLED ? [EXTRACT_BATCH_PATH] : []),
@@ -911,6 +931,7 @@ app.get("/healthz", async (_req, res) => {
     prices: {
       extract: EXTRACT_PRICE,
       read: READ_PRICE,
+      "credits-pack-100": CREDIT_PACK_PRICE_USD,
       scan: SCAN_PRICE,
       schemaforge: SCHEMAFORGE_PRICE,
       enrich: ENRICH_PRICE,
@@ -1135,13 +1156,13 @@ mountDeliveryJournalCoverage(app, {
   internalToken: process.env.COMMERCE_INTERNAL_TOKEN || "",
 });
 const acceptsFor = createExactUsdcAcceptsFor({ network: NETWORK, payTo: PAY_TO });
-const EXTRACT_DISCOVERY_DESCRIPTION = `Extract a public HTTP(S) page into JSON: title, description, JSON-LD, Open Graph, headings, links, and AI-readiness signals. No JavaScript; 12-second timeout; 3 MB cap. Check ok, sourceOk, status, error, and capture. Set textExcerptLimitChars to adjust the excerpt. ${EXTRACT_EXCERPT_OPTION_DESCRIPTION} Use /read for Markdown.`;
+const EXTRACT_DISCOVERY_DESCRIPTION = EXTRACT_BUYER_DESCRIPTION;
 const RESOURCES = [
   { url: `${PUBLIC_URL}/extract`, amount: priceToAtomic(EXTRACT_PRICE), description: EXTRACT_DISCOVERY_DESCRIPTION, mimeType: "application/json" },
-  { url: `${PUBLIC_URL}/read`, amount: priceToAtomic(READ_PRICE), description: "URL -> bounded Markdown from a no-JavaScript HTTP capture. Inspect source status and truncation; missing discussion text is not proof of absence.", mimeType: "application/json" },
+  { url: `${PUBLIC_URL}/read`, amount: priceToAtomic(READ_PRICE), description: READ_BUYER_DESCRIPTION, mimeType: "application/json" },
   { url: `${PUBLIC_URL}/scan`, amount: priceToAtomic(SCAN_PRICE), description: "Static supply-chain security scan of a public GitHub repo before an agent installs/runs it. Flags exfil sinks, obfuscation, credential reads, install-time curl|bash. risk=clean|suspicious|dangerous.", mimeType: "application/json" },
   { url: `${PUBLIC_URL}/schemaforge`, amount: priceToAtomic(SCHEMAFORGE_PRICE), description: "Generate a complete, paste-ready JSON-LD structured-data bundle (LocalBusiness/MedicalBusiness + Service/OfferCatalog + FAQPage + Review/AggregateRating + geo/hours) for a business site, tuned to the fields the pages that surface for high-intent vertical queries carry, plus a gap diff vs the live site and a ranked fix list. Makes a page eligible to be cited by AI assistants.", mimeType: "application/json" },
-  { url: `${PUBLIC_URL}/enrich`, amount: priceToAtomic(ENRICH_PRICE), description: "Domain -> agent-ready company intelligence in one call: identity (name/legal name/description/logo), industry keywords, tech stack (CMS/framework/analytics), social profiles, contact surface (emails/phone/address), DNS + email infrastructure (MX/SPF/DMARC), and AI-search-readiness signals. No auth, no API keys, no subscription. Pay per request in USDC.", mimeType: "application/json" },
+  { url: `${PUBLIC_URL}/enrich`, amount: priceToAtomic(ENRICH_PRICE), description: ENRICH_BUYER_DESCRIPTION, mimeType: "application/json" },
   { url: `${PUBLIC_URL}/wallet-enrich`, amount: priceToAtomic(WALLET_ENRICH_PRICE), description: "Base/EVM address -> agent-ready on-chain profile in one call: EOA vs contract, native ETH + curated Base token holdings, token/NFT contract metadata (ERC-20/721/1155, name/symbol/decimals/supply), EIP-1967 proxy detection, activity (outbound tx count), and a single derived profile label. Pure Base-mainnet RPC, public data only; no keys, no subscription. The frictionless, pay-per-call way for an agent to size up a wallet/contract before it sends funds, swaps, or calls it.", mimeType: "application/json" },
   { url: `${PUBLIC_URL}/deep-audit`, amount: priceToAtomic(DEEP_AUDIT_PRICE), description: "Domain -> ONE complete AI-search-readiness audit: firmographics + tech stack + contact + DNS/email infra + a 0-100 AI-readiness score, PLUS a structured-data gap analysis with a paste-ready JSON-LD fix list and a combined letter grade. The bundled deep tier (enrich + schemaforge in one call). No auth, no API keys; pay-per-call USDC.", mimeType: "application/json" },
   { url: `${PUBLIC_URL}/defi/morpho-position`, amount: priceToAtomic(MORPHO_POSITION_PRICE), description: "Base address -> deterministic Morpho borrower position snapshot and collateral-price stress scenarios. Returns LTV, LLTV, health factor, liquidation headroom, source freshness, and scenario outcomes. Read-only indexed observation; direct RPC verification is required before execution.", mimeType: "application/json" },
@@ -1164,6 +1185,7 @@ const RESOURCES = [
   { url: `${PUBLIC_URL}${X402_BUDGET_AUDIT_ROUTE}`, amount: priceToAtomic(X402_BUDGET_AUDIT_PRICE), description: X402_BUDGET_AUDIT_DESCRIPTION, mimeType: "application/json" },
   ...(EXTRACT_BATCH_ENABLED ? [extractBatchResource({ publicUrl: PUBLIC_URL })] : []),
   ...(LOCKFILE_PIN_DELTA_ENABLED ? [lockfilePinDeltaResource({ publicUrl: PUBLIC_URL })] : []),
+  { url: `${PUBLIC_URL}${CREDIT_PACK_PATH}`, amount: priceToAtomic(CREDIT_PACK_PRICE_USD), description: CREDIT_PACK_DESCRIPTION, mimeType: "application/json" },
 ];
 assertCdpResourceDescriptionCompatibility(RESOURCES);
 
@@ -1305,9 +1327,24 @@ const unknownMetadataRoutes = [...metadataRoutes].filter((route) => !paidResourc
 if (missingMetadataRoutes.length || unknownMetadataRoutes.length) {
   throw new Error(`Bazaar resource metadata coverage mismatch: missing=${missingMetadataRoutes.join(",") || "none"}; unknown=${unknownMetadataRoutes.join(",") || "none"}`);
 }
+publishGatewayPricedRoutes(REVENUE_ROUTES.map((route) => {
+  const resource = RESOURCES.find((entry) => new URL(entry.url).pathname === route.route);
+  return {
+    method: route.method,
+    route: route.route,
+    sku: route.sku,
+    priceAtomicUsdc: resource?.amount || route.priceAtomicUsdc,
+    description: resource?.description || route.description,
+    tags: route.tags,
+  };
+}));
+const creditPacks = createCreditPackStore({
+  dataDir: process.env.COMMERCE_DATA_DIR || `${process.cwd()}/data`,
+});
 
 const RESOURCE_DISCOVERY_METADATA = {
   "/extract": { operationId: "extractUrl", tags: ["Web Data"] },
+  [CREDIT_PACK_PATH]: { operationId: "buyCreditsPack100", tags: ["Web Data"] },
   "/extract/batch": { operationId: "extractPublicUrlsBatch", tags: ["Web Data"] },
   "/read": { operationId: "readUrlAsMarkdown", tags: ["Web Data"] },
   "/scan": { operationId: "scanRepositoryRisk", tags: ["Security"] },
@@ -1540,7 +1577,7 @@ const machineActionCatalog = () => ({
     const identity = resourceIdentityFor(resource, method);
     const buyerPreview = sellerPreviewDiscovery(PUBLIC_URL, method, route);
     return {
-      name: route.replace(/^\//, "").replaceAll("/", "_"),
+      name: route === CREDIT_PACK_PATH ? CREDIT_PACK_SKU : route.replace(/^\//, "").replaceAll("/", "_"),
       method,
       route,
       url: resource.url,
@@ -2272,6 +2309,7 @@ const buildOpenApiDocument = ({ profile = "agentcash", receiveBrowserMethods } =
       "/scan": { get: { summary: RESOURCES[2].description, parameters: [{ name: "repo", in: "query", required: true, schema: { type: "string" } }], responses: { "200": { description: "security risk report" }, "402": { description: `payment required (x402, ${SCAN_PRICE} USDC base)` } } } },
       "/schemaforge": { get: { summary: RESOURCES[3].description, parameters: [{ name: "site", in: "query", required: true, schema: { type: "string" } }, { name: "vertical", in: "query", required: false, schema: { type: "string" } }, { name: "city", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "paste-ready JSON-LD bundle + gap diff + fix list" }, "402": { description: `payment required (x402, ${SCHEMAFORGE_PRICE} USDC base)` } } } },
       "/enrich": { get: { summary: RESOURCES[4].description, parameters: [{ name: "domain", in: "query", required: true, schema: { type: "string" } }], responses: { "200": { description: "agent-ready company intelligence (identity, tech, social, contact, DNS, AI-readiness)" }, "402": { description: `payment required (x402, ${ENRICH_PRICE} USDC base)` } } } },
+      [CREDIT_PACK_PATH]: { get: { summary: CREDIT_PACK_DESCRIPTION, parameters: [{ name: "sku", in: "query", required: false, description: "Optional SKU check. Omit it or send credits_pack_100.", schema: { type: "string", const: CREDIT_PACK_SKU } }], responses: { "200": { description: "signed credit pack for 100 reads or structured extracts" }, "400": { description: "invalid sku, charged nothing" }, "402": { description: `payment required (x402 or MPP, ${CREDIT_PACK_PRICE_USD} USDC)` } } } },
       "/wallet-enrich": { get: { summary: RESOURCES[5].description, parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }], responses: { "200": { description: "agent-ready on-chain profile (type, native + token holdings, contract/token metadata, proxy, activity, profile label)" }, "402": { description: `payment required (x402, ${WALLET_ENRICH_PRICE} USDC base)` }, "502": { description: "Base RPC unavailable; no wallet type was inferred", content: { "application/json": { schema: { type: "object", properties: { ok: { type: "boolean", const: false }, address: { type: "string" }, error: { type: "string", const: "wallet_enrichment_upstream_unavailable" } }, required: ["ok", "address", "error"], additionalProperties: false } } } } } } },
       "/deep-audit": { get: { summary: RESOURCES[6].description, parameters: [{ name: "domain", in: "query", required: true, schema: { type: "string", example: "example.com" } }, { name: "vertical", in: "query", required: false, schema: { type: "string" } }, { name: "city", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "bundled AI-search-readiness audit with firmographics, infrastructure, structured-data gaps, and a fix list" }, "402": { description: `payment required (x402, ${DEEP_AUDIT_PRICE} USDC base)` } } } },
       "/defi/morpho-position": { get: { summary: RESOURCES[7].description, parameters: [{ name: "address", in: "query", required: true, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" } }, { name: "shocks", in: "query", required: false, description: "Comma-separated collateral price shocks in percent, from -99 through 100.", schema: { type: "string", example: "-10,-20,-30" } }], responses: { "200": { description: "read-only Morpho position snapshot and deterministic stress scenarios" }, "402": { description: `payment required (x402, ${MORPHO_POSITION_PRICE} USDC base)` } } } },
@@ -2766,6 +2804,13 @@ app.get("/read", (req, res, next) => requireStringQuery(req, res, next, {
   validate: isPublicHttpUrl,
   allowBareDiscovery: false,
 }));
+app.get(CREDIT_PACK_PATH, (req, res, next) => {
+  const sku = req.query?.sku;
+  if (Array.isArray(sku) || (sku !== undefined && sku !== CREDIT_PACK_SKU)) {
+    return unchargedInvalidRequest(res, "sku must be credits_pack_100");
+  }
+  return next();
+});
 app.get("/enrich", (req, res, next) => requireStringQuery(req, res, next, {
   aliases: ["domain", "url"],
   error: "domain must identify a public HTTP or HTTPS origin",
@@ -3170,6 +3215,28 @@ function declareOpportunityPreflightContract(routeKey) {
 const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
     resourceServer,
     {
+      [`GET ${CREDIT_PACK_PATH}`]: {
+        ...bazaarResourceMetadataFor(CREDIT_PACK_PATH),
+        accepts: [{ scheme: "exact", price: CREDIT_PACK_PRICE_USD, network: NETWORK, payTo: PAY_TO }],
+        description: CREDIT_PACK_DESCRIPTION,
+        mimeType: "application/json",
+        extensions: {
+          ...COMMON_COMMERCE_EXTENSIONS,
+          ...declareDiscoveryContract({
+            routeKey: `GET ${CREDIT_PACK_PATH}`,
+            input: { sku: CREDIT_PACK_SKU },
+            inputSchema: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                sku: { type: "string", const: CREDIT_PACK_SKU, description: "Optional SKU check. Omit it or send credits_pack_100." },
+              },
+            },
+            output: { example: CREDIT_PACK_OUTPUT_EXAMPLE },
+            outputSchema: creditPackOutputSchema(),
+          }),
+        },
+      },
       "GET /extract": {
         ...bazaarResourceMetadataFor("/extract"),
         accepts: [
@@ -3245,8 +3312,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
       "GET /read": {
         ...bazaarResourceMetadataFor("/read"),
         accepts: [{ scheme: "exact", price: READ_PRICE, network: NETWORK, payTo: PAY_TO }],
-        description:
-          "URL -> bounded Markdown from a no-JavaScript HTTP capture. Strips navigation and scripts; preserves headings, links and lists. Inspect sourceOk/status/error and capture/truncated. Missing discussion text is not proof of absence.",
+        description: READ_BUYER_DESCRIPTION,
         mimeType: "application/json",
         extensions: {
           ...COMMON_COMMERCE_EXTENSIONS,
@@ -3370,8 +3436,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
       "GET /enrich": {
         ...bazaarResourceMetadataFor("/enrich"),
         accepts: [{ scheme: "exact", price: ENRICH_PRICE, network: NETWORK, payTo: PAY_TO }],
-        description:
-          "Public domain -> structured company intelligence for agents: identity, keywords, tech stack, social and contact surface, DNS and email infrastructure, and AI-search-readiness signals with a 0-100 score. Public data only; no account, API key, or subscription.",
+        description: ENRICH_BUYER_DESCRIPTION,
         mimeType: "application/json",
         extensions: {
           ...COMMON_COMMERCE_EXTENSIONS,
@@ -4494,9 +4559,32 @@ app.use(async function prepareCareersBoardObservation(req, res, next) {
     });
   }
 });
-app.use(mppDualStack.middleware);
+app.get(CREDIT_PACK_BALANCE_PATH, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const view = creditPacks.inspect(req.get(CREDIT_USAGE_HEADER));
+  if (!view) return res.status(401).json({ valid: false });
+  res.set(CREDIT_REMAINING_HEADER, String(view.remaining));
+  return res.json(view);
+});
 app.use((req, res, next) => {
-  if (res.locals?.samedaydeskPayment?.protocol === "mpp") return next();
+  if (res.locals.canonicalBareDiscovery) return next();
+  if (req.method !== "GET" || (req.path !== "/read" && req.path !== "/extract")) return next();
+  const token = req.get(CREDIT_USAGE_HEADER);
+  if (!token) return next();
+  const redeemed = creditPacks.redeem(token, req.path);
+  if (!redeemed.ok) return next();
+  res.set("Cache-Control", "no-store");
+  res.set(CREDIT_REMAINING_HEADER, String(redeemed.remaining));
+  res.locals.samedaydeskPayment = Object.freeze({ protocol: "credit", creditId: redeemed.credit_id });
+  return next();
+});
+app.use((req, res, next) => {
+  if (res.locals?.samedaydeskPayment?.protocol === "credit") return next();
+  return mppDualStack.middleware(req, res, next);
+});
+app.use((req, res, next) => {
+  const protocol = res.locals?.samedaydeskPayment?.protocol;
+  if (protocol === "mpp" || protocol === "credit") return next();
   return x402Paywall(req, res, (error) => {
     if (error) return next(error);
     if (res.locals.canonicalBareDiscovery) return unchargedInvalidRequest(res, "execution requires query inputs");
@@ -4550,6 +4638,11 @@ app.get("/extract", async (req, res) => {
       capture: buildCapture({ textExcerptLimitChars: excerptLimit.value, bodyBytes: 0, charset: null, charsetSource: "default-utf-8" }),
     });
   }
+});
+
+app.get(CREDIT_PACK_PATH, (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  return res.json(creditPacks.mint());
 });
 
 // Paid: bounded Markdown from the captured source body.
@@ -4868,6 +4961,7 @@ app.get("/", (req, res) => {
         "POST /lockfile-pin-delta": `${LOCKFILE_PIN_DELTA_PRICE_USD} - ${LOCKFILE_PIN_DELTA_DESCRIPTION}`,
       } : {}),
       "GET /read?url=": `${READ_PRICE} - URL -> LLM-ready Markdown.`,
+      [`GET ${CREDIT_PACK_PATH}`]: `${CREDIT_PACK_PRICE_USD} - ${CREDIT_PACK_DESCRIPTION}`,
       "GET /scan?repo=": `${SCAN_PRICE} - static supply-chain security scan of a public GitHub repo before install.`,
       "GET /schemaforge?site=&vertical=&city=": `${SCHEMAFORGE_PRICE} - generate a paste-ready JSON-LD structured-data bundle + gap diff so a business page is eligible to be cited by AI assistants.`,
       "GET /enrich?domain=": `${ENRICH_PRICE} - domain -> agent-ready company intelligence: identity, tech stack, social, contact, DNS/email-infra, AI-readiness. No auth, pay-per-call.`,
@@ -5115,6 +5209,7 @@ import("./mcp-server.mjs")
           paidHttp: { method: "POST", path: LOCKFILE_PIN_DELTA_PATH, resourceUrl: `${PUBLIC_URL}${LOCKFILE_PIN_DELTA_PATH}`, maxRequestBytes: MCP_TOOL_ARGUMENT_MAX_BYTES, maxResponseBytes: 160 * 1024 },
           tags: ["lockfile", "npm", "pin-delta", "dependency-diff", "sbom"],
         }] : []),
+        { name: "credits_pack_100", description: CREDIT_PACK_DESCRIPTION, price: CREDIT_PACK_PRICE_USD, inputSchema: { sku: z.literal(CREDIT_PACK_SKU).optional().describe("Optional SKU check. Omit it or send credits_pack_100.") }, run: () => creditPacks.mint(), tags: ["credits", "web", "markdown", "extract", "prepaid"] },
         { name: "read", description: RESOURCES[1].description, price: READ_PRICE, inputSchema: { url: z.string().describe("Public HTTP(S) URL whose readable body is needed as Markdown. Content is fetched without JavaScript rendering and may be truncated at 40,000 characters. Check status/sourceOk/error/truncated/capture; missing discussion text is not proof of absence.") }, outputSchema: readMcpOutputSchema, run: (a) => readMarkdown(a.url), tags: ["web", "markdown", "llm-context"] },
         { name: "scan", description: RESOURCES[2].description, price: SCAN_PRICE, inputSchema: { repo: z.string().describe("Public GitHub repo: owner/name or URL") }, outputSchema: scanRepoMcpOutputSchema, run: (a) => scanRepo(a.repo), tags: ["security", "supply-chain", "github"] },
         { name: "schemaforge", description: RESOURCES[3].description, price: SCHEMAFORGE_PRICE, inputSchema: { site: z.string().describe("Public business homepage or representative landing-page URL. Live HTML must be directly fetchable; JavaScript is not executed."), vertical: z.string().optional().describe("Optional structured-data template profile. med-spas is currently the specialized profile; unsupported values fall back to it."), city: z.string().optional().describe("Optional city the business serves; used to contextualize the generated structured-data template.") }, run: (a) => schemaforge({ site: a.site, vertical: a.vertical, city: a.city }), tags: ["seo", "json-ld", "geo"] },

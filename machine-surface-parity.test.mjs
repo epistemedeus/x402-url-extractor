@@ -278,7 +278,7 @@ test("live MCP metadata still matches one tool per canonical route shape", () =>
   const names = listMcpToolMetadata().map((entry) => entry.name).sort();
   const freeNames = new Set(["page_change", "careers_board_cold", "report_caller_result", "trial_read"]);
   const paid = names.filter((name) => !freeNames.has(name));
-  assert.equal(paid.length, 27);
+  assert.equal(paid.length, 28);
   assert.ok(names.includes("sep2127_audit"));
   assert.ok(names.includes("x402_budget_audit"));
   assert.ok(names.includes("page_change"));

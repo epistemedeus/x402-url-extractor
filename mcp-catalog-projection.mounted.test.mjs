@@ -181,7 +181,7 @@ function expectConfigured(descriptor, listed, flags) {
   const freeNames = [...(flags.pageChange ? ["page_change"] : []), ...ALWAYS_FREE];
   assert.equal(descriptor.registered, true);
   assert.equal(descriptor.mountState, "ready");
-  assert.equal(descriptor.paidToolCount, 25 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0));
+  assert.equal(descriptor.paidToolCount, 26 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0));
   assert.equal(descriptor.toolCount, descriptor.paidToolCount + freeNames.length);
   assert.deepEqual(descriptor.tools.filter((tool) => tool.charged === false).map((tool) => tool.name), freeNames);
   assert.equal(descriptor.tools.some((tool) => tool.name === "extract_batch"), flags.extractBatch === true);

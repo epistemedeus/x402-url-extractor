@@ -30,19 +30,40 @@ const cardDocument = {
   })),
 };
 const remoteUrl = String(registry.remotes[0]?.url || "").replace(/\/$/, "");
-const catalogDocument = {
-  specVersion: "0.9",
-  host: { displayName: "SameDayDesk Agent Gateway" },
-  entries: [{
-    identifier: "urn:air:agents.samedaydesk.com:mcp:x402-data-gateway",
-    type: cardMedia,
-    url: `${remoteUrl}/server-card`,
-  }],
-};
+const catalogEntries = [{
+  identifier: "urn:air:agents.samedaydesk.com:mcp:x402-data-gateway",
+  type: cardMedia,
+  url: `${remoteUrl}/server-card`,
+}];
+let pricedRoutes = [];
+
+export function publishGatewayPricedRoutes(routes) {
+  pricedRoutes = (routes || []).map((route) => ({
+    method: route.method || "GET",
+    route: route.route,
+    priceAtomicUsdc: String(route.priceAtomicUsdc),
+    description: route.description,
+    tags: [...route.tags],
+    ...(route.sku ? { sku: route.sku } : {}),
+  }));
+  cardDocument._meta = {
+    ...cardDocument._meta,
+    "com.samedaydesk/priced-routes": pricedRoutes,
+  };
+}
+
+function catalogDocument() {
+  return {
+    specVersion: "0.9",
+    host: { displayName: "SameDayDesk Agent Gateway" },
+    entries: catalogEntries,
+    routes: pricedRoutes,
+  };
+}
 
 function discoveryDocument(path) {
   if (path === alias) return { media: "application/json", body: registryDocument };
-  if (path === aiCatalog) return { media: catalogMedia, body: catalogDocument };
+  if (path === aiCatalog) return { media: catalogMedia, body: catalogDocument() };
   return { media: cardMedia, body: cardDocument };
 }
 

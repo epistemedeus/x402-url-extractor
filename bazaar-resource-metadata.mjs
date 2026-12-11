@@ -1,4 +1,5 @@
 import { isValidIconUrl } from "@x402/extensions";
+import { CREDIT_PACK_PATH, CREDIT_PACK_TAGS, ENRICH_TAGS, EXTRACT_TAGS, READ_TAGS } from "./bazaar-buyer-copy.mjs";
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
 export const BAZAAR_SERVICE_ICON_URL = "https://samedaydesk.com/favicon.svg";
@@ -6,7 +7,7 @@ export const BAZAAR_SERVICE_ICON_URL = "https://samedaydesk.com/favicon.svg";
 export const BAZAAR_RESOURCE_METADATA = Object.freeze({
   "/extract": Object.freeze({
     serviceName: "SameDayDesk",
-    tags: Object.freeze(["web", "web-extraction", "clean-text", "llm-ready", "structured-json"]),
+    tags: EXTRACT_TAGS,
   }),
   "/extract/batch": Object.freeze({
     serviceName: "SameDayDesk",
@@ -18,7 +19,7 @@ export const BAZAAR_RESOURCE_METADATA = Object.freeze({
   }),
   "/read": Object.freeze({
     serviceName: "SameDayDesk",
-    tags: Object.freeze(["web", "webpage-to-markdown", "llm-context", "clean-text", "url-reader"]),
+    tags: READ_TAGS,
   }),
   "/scan": Object.freeze({
     serviceName: "SameDayDesk",
@@ -30,7 +31,7 @@ export const BAZAAR_RESOURCE_METADATA = Object.freeze({
   }),
   "/enrich": Object.freeze({
     serviceName: "SameDayDesk",
-    tags: Object.freeze(["company-enrichment", "domain-research", "firmographics", "dns-email", "tech-stack"]),
+    tags: ENRICH_TAGS,
   }),
   "/wallet-enrich": Object.freeze({
     serviceName: "SameDayDesk",
@@ -111,6 +112,10 @@ export const BAZAAR_RESOURCE_METADATA = Object.freeze({
   "/conformance/x402-budget-audit": Object.freeze({
     serviceName: "SameDayDesk",
     tags: Object.freeze(["x402", "mpp", "header-budget", "bazaar", "conformance"]),
+  }),
+  [CREDIT_PACK_PATH]: Object.freeze({
+    serviceName: "SameDayDesk",
+    tags: CREDIT_PACK_TAGS,
   }),
 });
 

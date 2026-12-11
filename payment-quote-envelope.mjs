@@ -2,6 +2,7 @@ import { STATUS_CODES } from "node:http";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
+import { ENRICH_QUOTE_DESCRIPTION, READ_HEADER_DESCRIPTION } from "./bazaar-buyer-copy.mjs";
 import { getDiscoveryHeaderProfile, getDiscoveryHeaderProfileForInput } from "./discovery-contract.mjs";
 import { PAYMENT_OFFER_PREFLIGHT_PATH } from "./payment-offer-preflight.mjs";
 
@@ -22,9 +23,9 @@ export const PAYMENT_QUOTE_DESCRIPTIONS = Object.freeze({
   "/conformance/x402-budget-audit": "402 byte budget",
   "/chain/transaction-receipt": "Read a Base or Ethereum receipt.",
   "/commerce/contract-qualified-search": "Find APIs by response contract.",
-  "/enrich": "Read public company and domain data.",
+  "/enrich": ENRICH_QUOTE_DESCRIPTION,
   "/deep-audit": "Audit a site's AI search readiness.",
-  "/read": "Read a web page as Markdown.",
+  "/read": READ_HEADER_DESCRIPTION,
 });
 // Buyer-facing descriptions specific to the x402 header. Catalog, JSON and
 // MPP descriptions remain owned by the route declarations.
@@ -36,7 +37,7 @@ const headerDescriptions = Object.freeze({
   "/distribution/agent-surface-budget-audit": "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.",
   "/conformance/sep2127-audit": "SEP-2127 wire audit for one HTTPS origin: server card, catalog 0.9, ETag, HEAD, OPTIONS, charset, MCP readOnlyHint, and agent registration.",
   "/conformance/x402-budget-audit": "x402 header budget for one HTTPS URL: PAYMENT-REQUIRED bytes, HTTP/1 header block, Bazaar, CORS, and MPP challenge.",
-  "/read": "Webpage to Markdown for AI agents from one public URL: return bounded readable text with source status and truncation details without JavaScript execution.",
+  "/read": READ_HEADER_DESCRIPTION,
   "/commerce/ein-intake-precheck": "US company formation and EIN filing eligibility and state fee precheck for AI agents: returns state fees and 149 USD / 299 USD plus state fee intake details.",
 });
 

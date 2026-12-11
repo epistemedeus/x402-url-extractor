@@ -74,7 +74,7 @@ async function bootMerchant(t, { publicUrl, agentAsset, unmintedOrigin = false }
     const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 25_000);
     const onData = (chunk) => {
       output = `${output}${chunk}`.slice(-20_000);
-      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (25 paid tools)")) return;
+      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (26 paid tools)")) return;
       clearTimeout(timer);
       resolve();
     };

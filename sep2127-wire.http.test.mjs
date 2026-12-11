@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 
+import { REVENUE_ROUTES } from "./bazaar-buyer-copy.mjs";
 import { receiveHeaderBlock, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
 import { unsignedFacilitator } from "./test/fixtures/unsigned-facilitator.mjs";
 
@@ -112,6 +113,14 @@ test("SEP-2127 cards, ai-catalog, stable lastUpdated, and every paid 402 stay in
       type: "application/mcp-server-card+json",
       url: `https://${host}/mcp/server-card`,
     }],
+    routes: REVENUE_ROUTES.map((route) => ({
+      method: route.method,
+      route: route.route,
+      priceAtomicUsdc: route.priceAtomicUsdc,
+      description: route.description,
+      tags: [...route.tags],
+      ...(route.sku ? { sku: route.sku } : {}),
+    })),
   });
   const openapi = await (await fetch(base + "/openapi.json")).json();
   assert.equal(openapi.openapi, "3.1.0");
@@ -207,7 +216,7 @@ test("SEP-2127 cards, ai-catalog, stable lastUpdated, and every paid 402 stay in
       method, route: action.route, valueBytes, lineBytes: block.lineBytes, blockBytes: block.headerBlockBytes,
     });
   }
-  assert.equal(measurements.length, 25);
+  assert.equal(measurements.length, 26);
   for (const route of ["/conformance/sep2127-audit", "/conformance/x402-budget-audit"]) {
     const row = measurements.find((entry) => entry.route === route);
     assert.ok(row, route);

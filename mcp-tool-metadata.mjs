@@ -1,11 +1,16 @@
 import { pageChangeMcpDescription } from "./page-change-input-contract.mjs";
 import { trialReadMcpDescription } from "./extraction-trial.mjs";
+import { CREDIT_PACK_DESCRIPTION } from "./bazaar-buyer-copy.mjs";
 import { EXTRACT_EXCERPT_OPTION_DESCRIPTION } from "./extract-excerpt-budget.mjs";
 
 const TOOL_METADATA = Object.freeze({
+  credits_pack_100: {
+    title: "Buy 100 Page Reads",
+    description: `${CREDIT_PACK_DESCRIPTION} The returned credit_token is sent as X-Credit-Token on read or extract. A missing, forged, expired, or exhausted token does not spend a call and leaves the paywall in place.`,
+  },
   extract: {
     title: "Extract Web Page as Structured JSON",
-    description: `Extract metadata, Open Graph/Twitter tags, JSON-LD, headings, links, a bounded excerpt, and AI-readiness flags from a public HTTP(S) page. Set textExcerptLimitChars to adjust the excerpt. ${EXTRACT_EXCERPT_OPTION_DESCRIPTION} Use \`read\` instead for Markdown. Follows redirects with SSRF, timeout, and size guards; no JavaScript.`,
+    description: `Extract structured text, JSON-LD, headings, links, prices, and emails from any public URL. Set textExcerptLimitChars to adjust the excerpt. ${EXTRACT_EXCERPT_OPTION_DESCRIPTION} Use \`read\` instead for Markdown. Follows redirects with SSRF, timeout, and size guards; no JavaScript.`,
   },
   page_change: {
     title: "Compare Held Page Extracts",
@@ -22,7 +27,7 @@ const TOOL_METADATA = Object.freeze({
   },
   read: {
     title: "Read Web Page as Markdown",
-    description: "Fetch a public HTTP(S) page and return its readable body as cleaned Markdown for LLM context, preserving headings, links, and lists while dropping navigation, ads, scripts, headers, footers, asides, and forms. Use `extract` instead when you need metadata, JSON-LD, Open Graph/Twitter tags, or a link inventory. Markdown is capped at 40,000 characters and no JavaScript is executed.",
+    description: "Fetch any public web page as clean LLM-ready Markdown. Use `extract` instead when you need metadata, JSON-LD, Open Graph/Twitter tags, or a link inventory. Markdown is capped at 40,000 characters and no JavaScript is executed.",
   },
   scan: {
     title: "Scan GitHub Repository Before Install",
@@ -33,7 +38,7 @@ const TOOL_METADATA = Object.freeze({
   },
   enrich: {
     title: "Enrich Company Domain",
-    description: "Inspect a public company domain and return structured identity, technology, social, contact, DNS, email-infrastructure, and AI-readiness evidence. Use `schemaforge` instead for a paste-ready JSON-LD template and remediation diff, or `deep_audit` when both outputs are required together. Public data only; this tool makes no site changes.",
+    description: "Enrich any company domain into a structured card: identity, tech stack, contact surface, DNS, and AI readiness. Use `schemaforge` instead for a paste-ready JSON-LD template and remediation diff, or `deep_audit` when both outputs are required together. Public data only; this tool makes no site changes.",
   },
   wallet_enrich: {
     title: "Enrich Base Wallet or Contract",
