@@ -317,7 +317,10 @@ test("named-board read charges only a prepared observation on both rails", { tim
   assert.equal(denied.response.status, 503);
   assert.equal(denied.body.coverage.status, "source_failure");
   assert.equal(denied.body.outcome, "unavailable");
+  assert.equal(denied.body.charged, false);
+  assert.equal(denied.response.headers.get("payment-response"), null);
   assert.notEqual(denied.body.outcome, "useful_empty");
+  assert.equal(facilitator.calls.verify, 0);
   assert.equal(facilitator.calls.settle, 0);
 
   await setMode(scenarioFile, "huge");

@@ -5,6 +5,7 @@ import {
   CHAIN_CONFIGS,
   GATEWAY_AUTH_VALIDITY_WINDOW_SECONDS,
 } from "@circle-fin/x402-batching/client";
+import { GATEWAY_PUBLIC_ORIGIN, projectGatewayPaymentRequired } from "./circle-gateway-terms.mjs";
 
 export const CIRCLE_GATEWAY_FACILITATOR = "https://gateway-api.circle.com";
 export const CIRCLE_GATEWAY_PATH = "/gateway/commerce/payment-offer-preflight";
@@ -38,8 +39,7 @@ function normalizeResourceMetadata(value = {}) {
   return normalized;
 }
 
-function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, extensions = {}, offerReceipt }) {
-  if (Object.keys(resourceMetadata).length === 0 && Object.keys(extensions).length === 0) return middleware;
+function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, extensions = {}, offerReceipt, publicOrigin }) {
   return function paymentRequiredPayloadPatch(req, res, next) {
     const setHeader = res.setHeader;
     let quote;
@@ -47,16 +47,7 @@ function withPaymentRequiredPayloadPatch(middleware, { resourceMetadata = {}, ex
       if (String(name).toLowerCase() === "payment-required") {
         if (typeof value !== "string") throw new Error("Circle Gateway PAYMENT-REQUIRED header is invalid");
         const payload = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
-        if (payload?.x402Version !== 2 || !payload.resource || typeof payload.resource !== "object") {
-          throw new Error("Circle Gateway PAYMENT-REQUIRED payload is invalid");
-        }
-        quote = {
-          ...payload,
-          resource: { ...payload.resource, ...resourceMetadata },
-          ...(Object.keys(extensions).length > 0 ? {
-            extensions: { ...(payload.extensions || {}), ...extensions },
-          } : {}),
-        };
+        quote = projectGatewayPaymentRequired(payload, { publicOrigin, resourceMetadata, extensions });
         value = encodeQuote(quote);
       }
       return setHeader.call(this, name, value);
@@ -94,6 +85,7 @@ export function buildCircleGatewayRoute({
   resourceMetadata = {},
   extensions = {},
   offerReceipt,
+  publicOrigin = GATEWAY_PUBLIC_ORIGIN,
   middlewareFactory = createGatewayMiddleware,
 } = {}) {
   const seller = normalizeSellerAddress(sellerAddress);
@@ -137,7 +129,7 @@ export function buildCircleGatewayRoute({
     enabled: true,
     middleware: withPaymentRequiredPayloadPatch(
       gateway.require(normalizedPrice.display),
-      { resourceMetadata: normalizedResourceMetadata, extensions, offerReceipt },
+      { resourceMetadata: normalizedResourceMetadata, extensions, offerReceipt, publicOrigin },
     ),
     resource,
     facilitatorUrl,

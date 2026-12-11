@@ -25,6 +25,7 @@ const ORACLE_ABI = [{
   outputs: [{ name: "", type: "uint256" }],
 }];
 
+// AssetPrice has usd and no timestamp. Selecting timestamp is HTTP 400.
 const POSITION_QUERY = `
   query SameDayDeskMorphoPositions($where: MarketPositionFilters!) {
     marketPositions(first: 100, where: $where) {

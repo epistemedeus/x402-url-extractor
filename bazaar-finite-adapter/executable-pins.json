@@ -1,0 +1,108 @@
+{
+  "schema": "samedaydesk.bazaar-executable-prefix-pins.v1",
+  "signed": false,
+  "paid": false,
+  "topUp": false,
+  "balanceAtomic": "722000",
+  "balanceIsSettlement": false,
+  "finiteAtomic": "100000",
+  "paidOnceAtomic": "575000",
+  "readyForMain": false,
+  "balanceNote": "722000 is the last admitted read before the paid-once set, not a fresh balance",
+  "deployment": "008468c8-3ff3-437c-b95d-6fb18e71fa5f",
+  "deploymentSucceededAt": "2026-12-11T15:32:34Z",
+  "source": "9a8d817f1176d484233b77d03cd8e89362957b1f",
+  "historicalDeployment": "7e8271a4",
+  "historicalSource": "0217bd22e9283b14722594faae102c44cd754aee",
+  "signedCalls": 0,
+  "paidCalls": 0,
+  "facilitator": "cdp",
+  "facilitatorUrl": "https://api.cdp.coinbase.com/platform/v2/x402",
+  "network": "eip155:8453",
+  "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+  "scheme": "exact",
+  "eip712Name": "USD Coin",
+  "eip712Version": "2",
+  "maxTimeoutSeconds": 300,
+  "gateway": "refused",
+  "funding": {
+    "topUpRequested": false,
+    "topUpIsNotARefund": true,
+    "roleName": "machinePurchaseFunding",
+    "roleBound": "UnoFax/max990000",
+    "doNotReuse": "first-SDS-one-cent",
+    "mainHandlesBoundedTopUp": true,
+    "observedSettleBlob": "947ffda6b714f7cc3ef45baad9aac3a15793d495",
+    "observedAuthorityBlob": "162ab5621ed70c66e93032b7e291624569f17cbf",
+    "observedAuthorityPath": "tools/ops/lib/reservation-authority.mjs",
+    "roleLiteralPresentInThoseBlobs": false,
+    "roleResolution": "authorizeSettlement reads originalObligation(ledger.contacts, obligationId).role"
+  },
+  "adapter": [
+    {
+      "path": "checklist.mjs",
+      "bytes": 10695,
+      "sha256": "31620630f6d35fa153fcd357625da192f7a8f1497af0030250e12efb0da50f11",
+      "gitBlob": "9a1db082120ed88f8fc0d87d7b4fb87beb52a92f"
+    },
+    {
+      "path": "finite-adapter.mjs",
+      "bytes": 12136,
+      "sha256": "9d1629054000d1dee8e3a7cb79d18a2377ea0b380da138a6eea3863a593e509d",
+      "gitBlob": "8d3cb2f6df5f76399a54e4dbd2f1b7034f5c4248"
+    },
+    {
+      "path": "finite-adapter.test.mjs",
+      "bytes": 17423,
+      "sha256": "ecbbcf6ced15a7a0c5c7eee826f4c5e89eeba5ec40191637d813895ae6ef8a70",
+      "gitBlob": "fe1f8c51b791b11d964d5f070244a7eee26d8f1b"
+    },
+    {
+      "path": "owner-canary-policy.mjs",
+      "bytes": 13422,
+      "sha256": "22a008f60775c1ec08a01c6f0f06d86d3b1a2a9281e3e8e3888dbce6879a8dde",
+      "gitBlob": "897ba5c21027bcfad51b710e00c47d4c7248c87e"
+    },
+    {
+      "path": "owner-canary-attempt.mjs",
+      "bytes": 6345,
+      "sha256": "5aff5554b9121d2be601eb1c0dd82f08f1c308aa13400b55e3d34f26efbe3d65",
+      "gitBlob": "fd4a29739d8cfe880ed5c317b0963e039f9ee105"
+    }
+  ],
+  "finiteSubset": [
+    {
+      "id": "opportunity-preflight",
+      "amountAtomic": "50000",
+      "required": [
+        "rewardUsd",
+        "hours",
+        "hourlyCostUsd"
+      ],
+      "resource": "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4"
+    },
+    {
+      "id": "agent-discoverability-audit",
+      "amountAtomic": "50000",
+      "required": [
+        "origin",
+        "intent"
+      ],
+      "resource": "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON"
+    }
+  ],
+  "paidOnce": [
+    "extract",
+    "enrich",
+    "scan",
+    "schemaforge",
+    "wallet-enrich",
+    "morpho-position"
+  ],
+  "receiveOnly": [
+    "careers-board"
+  ],
+  "policySha256": "22a008f60775c1ec08a01c6f0f06d86d3b1a2a9281e3e8e3888dbce6879a8dde",
+  "attemptSha256": "5aff5554b9121d2be601eb1c0dd82f08f1c308aa13400b55e3d34f26efbe3d65"
+}

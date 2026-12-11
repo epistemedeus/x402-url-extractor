@@ -10,6 +10,8 @@ function mockFetch(payload, status = 200) {
     const body = JSON.parse(options.body);
     assert.equal(body.variables.where.chainId_in[0], 8453);
     assert.equal(body.variables.where.userAddress_in[0], ADDRESS);
+    assert.match(body.query, /price \{ usd \}/);
+    assert.doesNotMatch(body.query, /price \{ usd timestamp \}/);
     return {
       ok: status >= 200 && status < 300,
       status,
@@ -78,6 +80,16 @@ test("returns an honest empty portfolio and rejects unsupported chains", async (
   assert.equal(empty.positionCount, 0);
   assert.deepEqual(empty.positions, []);
   await assert.rejects(() => morphoPosition(ADDRESS, { chainId: 1, fetchImpl: mockFetch({}), rpcCheck: false }), /Base mainnet only/);
+});
+
+test("reports Morpho HTTP 400 and does not prepare a transaction", async () => {
+  await assert.rejects(
+    () => morphoPosition(ADDRESS, {
+      rpcCheck: false,
+      fetchImpl: mockFetch({ errors: [{ message: "Cannot query field \"timestamp\" on type \"AssetPrice\"." }] }, 400),
+    }),
+    /Morpho API HTTP 400/,
+  );
 });
 
 test("fails closed on invalid addresses and upstream errors", async () => {

@@ -1,0 +1,521 @@
+# POSITIVE preflight
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# POSITIVE execute
+$ node remaining-route.mjs execute opportunity-preflight
+exit 0
+{"at":"2026-12-11T20:50:57.147Z","purpose":"bazaar-opportunity-preflight-20261211-v1","id":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","amountAtomic":"50000","result":{"state":"paid_response_received","transaction":"0x2222222222222222222222222222222222222222222222222222222222222222","httpStatus":200},"signedTransports":1,"requests":[{"signed":false,"status":200},{"signed":true,"status":200}],"signatureStored":false,"additionalSignedTransports":0,"indexing":"receive separately; do not pay again"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+balance
+scoped-payer
+canary-execute
+http
+http
+
+# FAILURE price
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"quote_price","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE recipient
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"quote_recipient","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE domain
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"quote_domain","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE network
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"quote_network","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE source
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"source_mismatch","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+
+# FAILURE default
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"schema_refused","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE multipleOf
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"schema_refused","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE pattern
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"schema_refused","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# FAILURE stale deployment
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"deployment_changed","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+
+# FAILURE 22a008 without adoption receipt
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"schema_not_adopted","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+
+# POSITIVE adopted 22a008
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 0
+{"id":"agent-discoverability-audit","purpose":"bazaar-agent-discoverability-audit-20261211-v1","directory":"agent-discoverability-audit","target":"https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE other signed unknown
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"unresolved_owner_attempt_receive_before_any_new_send","automaticReplay":false}
+trace
+commitments
+
+# FAILURE historical without join
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"prior_unknown_receive_only","automaticReplay":false}
+trace
+commitments
+
+# POSITIVE historical zero
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 0
+{"id":"careers-board-liveramp","purpose":"bazaar-careers-board-liveramp-20261211-v2","directory":"careers-board-liveramp","target":"https://agents.samedaydesk.com/data/careers-board?board=liveramp","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE extra receipt stays in cap
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"round_ceiling","automaticReplay":false}
+trace
+commitments
+
+# POSITIVE same transaction counted once
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 0
+{"id":"agent-discoverability-audit","purpose":"bazaar-agent-discoverability-audit-20261211-v1","directory":"agent-discoverability-audit","target":"https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"40000","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE setup preflight
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE execute
+$ node remaining-route.mjs execute opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"original_operation_unqualified_receive_only","automaticReplay":false}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+balance
+scoped-payer
+canary-execute
+
+# FAILURE original directory
+$ node remaining-route.mjs execute opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"original_operation_receive_only","automaticReplay":false}
+trace
+commitments
+
+# RECOVERY fresh liveramp
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 0
+{"id":"careers-board-liveramp","purpose":"bazaar-careers-board-liveramp-20261211-v2","directory":"careers-board-liveramp","target":"https://agents.samedaydesk.com/data/careers-board?board=liveramp","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# POSITIVE first remaining call
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# POSITIVE discoverability beside settled
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 0
+{"id":"agent-discoverability-audit","purpose":"bazaar-agent-discoverability-audit-20261211-v1","directory":"agent-discoverability-audit","target":"https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# POSITIVE liveramp beside settled
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 0
+{"id":"careers-board-liveramp","purpose":"bazaar-careers-board-liveramp-20261211-v2","directory":"careers-board-liveramp","target":"https://agents.samedaydesk.com/data/careers-board?board=liveramp","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# BINDINGS
+$ node remaining-route.mjs bindings
+exit 0
+{"roundDir":"/agent/repos/x402-url-extractor/id/mail-review-20261211/BAZAAR-EXECUTION/approved-round-20261211","roundCommon":"/agent/repos/x402-url-extractor/tmp/grand-closeout/reviewed-paths-20261203t2250/PAYER-FINITE-PATTERNS0120/MAIN-CONTROL/ROUND-QA/round-common.mjs","ownerCanary":"/agent/repos/x402-url-extractor/id/ae90-root-coordination/root5790-owner-canary-runtime/self-settle-v2.mjs","provider":{"command":"/opt/homebrew/bin/railway","args":["deployment","list","--project","39cd108e-7036-40cd-97a7-8a86efa1cfd0","--service","1c51e546-ce5f-4d54-9ff9-ef9603674b01","--environment","02b78d43-d0f3-48b0-91ed-a2763ef8d2bd","--limit","2","--json"],"session":"pilot-bazaar-settlement-20261211"},"http":"global fetch","admission":"/agent/repos/x402-url-extractor/bazaar-remaining/remaining-admission.json","source":"466ac64292578ebd0922567db88820bf1ef8a14d","deployment":"3d3f0e18-f6e7-4181-b3e9-af230b46d8c5","adoptedPolicySha256":"b064f1366dc8eb87fef26124da6a2b2ad02ebde6143ea186ed62cc6c3dae8791","alreadyPaidAtomic":"575000","remainingAtomic":"105000","receiveApproved":"/agent/repos/x402-url-extractor/bazaar-remaining/receive-approved.mjs","receiveBase":"/agent/repos/x402-url-extractor/id/mail-review-20261211/BAZAAR-EXECUTION","credentialRead":false}
+trace
+
+
+# RECEIVE careers-board-liveramp
+$ node receive-approved.mjs careers-board-liveramp
+exit 0
+{"at":"2026-12-11T20:50:57.895Z","purpose":"bazaar-careers-board-liveramp-20261211-v2","id":"careers-board-liveramp","directory":"careers-board-liveramp","target":"https://agents.samedaydesk.com/data/careers-board?board=liveramp","amountAtomic":"5000","transaction":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","signedReceiptVerified":true,"chainTransferVerified":true,"authorizationNonceVerified":true,"nonce":"0xabababababababababababababababababababababababababababababababab","uniqueMatchingTransfers":1,"uniqueMatchingAuthorizations":1,"block":"16","finalizedBlock":"32","finalized":true,"balanceBeforeAtomic":"147000","balanceAfterAtomic":"142000","responseJsonReceived":true,"responseKeys":["ok"],"usefulDeliveryVerified":true,"providerReportOk":true,"classification":"internal_owner_qa_not_external_revenue","indexing":"receive separately; never pay again","additionalSignedTransports":0}
+
+# RECEIVE careers-board
+$ node receive-approved.mjs careers-board
+exit 1
+{"state":"receive_refused","code":"original_payment_binding","automaticReplay":false}
+
+# POSITIVE two-layout join
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE synthetic sixth subdirectory
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"already_paid_join","automaticReplay":false}
+trace
+commitments
+
+# FAILURE five settled rows
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"already_paid_join","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract paid-only
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_proof_missing","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract chain-only
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_proof_missing","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract no-final
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_finality_missing","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract unfinal
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_finality_missing","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract early-final
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_finality_missing","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract cross-tx
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_cross_link","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract cross-payer
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_cross_link","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract cross-block
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_cross_link","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract transfers
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"duplicate_transfer","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract duplicate
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"duplicate_transfer","automaticReplay":false}
+trace
+commitments
+
+# FAILURE extract finalized
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 1
+{"state":"refused_or_receive_original","code":"extract_snapshot_finality","automaticReplay":false}
+trace
+commitments
+
+# FAILURE missing finality receipt
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"extract_finality_missing","automaticReplay":false}
+trace
+commitments
+
+# RECOVERY after finality receipt
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# FAILURE cross-linked finality
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"extract_cross_link","automaticReplay":false}
+trace
+commitments
+
+# RECOVERY after cross-link
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 0
+{"id":"agent-discoverability-audit","purpose":"bazaar-agent-discoverability-audit-20261211-v1","directory":"agent-discoverability-audit","target":"https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+provider-deployment
+provider-quote
+code-state
+canary-preflight
+
+# POSITIVE shipped provider
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 0
+{"id":"agent-discoverability-audit","purpose":"bazaar-agent-discoverability-audit-20261211-v1","directory":"agent-discoverability-audit","target":"https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+canary-preflight
+
+# POSITIVE latest successful deploy
+$ node remaining-route.mjs preflight careers-board-liveramp
+exit 0
+{"id":"careers-board-liveramp","purpose":"bazaar-careers-board-liveramp-20261211-v2","directory":"careers-board-liveramp","target":"https://agents.samedaydesk.com/data/careers-board?board=liveramp","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+canary-preflight
+
+# FAILURE deployment drift
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"deployment_changed","automaticReplay":false}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+
+# FAILURE facilitator drift
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"configured_facilitator","automaticReplay":false}
+trace
+commitments
+railway-deployment
+railway-variable
+
+# FAILURE incorrect recipient
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"quote_recipient","automaticReplay":false}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+
+# FAILURE changed payment terms
+$ node remaining-route.mjs preflight agent-discoverability-audit
+exit 1
+{"state":"refused_or_receive_original","code":"quote_price","automaticReplay":false}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+
+# TIMEOUT setup
+$ node remaining-route.mjs preflight opportunity-preflight
+exit 0
+{"id":"opportunity-preflight","purpose":"bazaar-opportunity-preflight-20261211-v1","directory":"opportunity-preflight","target":"https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4","preflightVerified":true,"schemaSha256":"abababababababababababababababababababababababababababababababab","walletAccessed":false,"paymentSigned":false,"paymentSent":false,"signed":false,"sent":false,"alreadyPaidAtomic":"575000","remainingPaidAtomic":"0","roundMaximumAtomic":"680000"}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+canary-preflight
+
+# FAILURE timeout after send
+$ node remaining-route.mjs execute opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"original_operation_unqualified_receive_only","automaticReplay":false}
+trace
+commitments
+railway-deployment
+railway-variable
+quote-http
+code-state
+balance
+scoped-payer
+canary-execute
+http
+http
+
+# FAILURE timeout replay
+$ node remaining-route.mjs execute opportunity-preflight
+exit 1
+{"state":"refused_or_receive_original","code":"prior_unknown_receive_only","automaticReplay":false}
+trace
+commitments
+
+# FAILURE bare CLI
+$ node remaining-route.mjs 
+exit 1
+{"state":"refused_or_receive_original","code":"arguments","automaticReplay":false}
+trace
+
+
+# FAILURE settled route
+$ node remaining-route.mjs execute extract
+exit 1
+{"state":"refused_or_receive_original","code":"not_remaining_call","automaticReplay":false}
+trace
+

@@ -1,0 +1,258 @@
+{
+  "x402Version": 2,
+  "resource": {
+    "url": "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON",
+    "serviceName": "SameDayDesk",
+    "tags": [
+      "x402"
+    ]
+  },
+  "accepts": [
+    {
+      "scheme": "exact",
+      "network": "eip155:8453",
+      "amount": "50000",
+      "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+      "maxTimeoutSeconds": 300,
+      "extra": {
+        "name": "USD Coin",
+        "version": "2"
+      }
+    }
+  ],
+  "extensions": {
+    "payment-identifier": {
+      "info": {
+        "required": false
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "required": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "required": [
+          "required"
+        ]
+      }
+    },
+    "builder-code": {
+      "info": {
+        "a": "bc_lqj09bnf"
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,32}$",
+            "description": "App builder code"
+          },
+          "w": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,32}$",
+            "description": "Wallet builder code"
+          },
+          "s": {
+            "type": "array",
+            "maxItems": 11,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,32}$"
+            },
+            "description": "Service builder codes"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "offer-receipt": {
+      "info": {
+        "offers": [
+          {
+            "format": "eip712",
+            "acceptIndex": 0,
+            "payload": {
+              "version": 1,
+              "resourceUrl": "https://agents.samedaydesk.com/distribution/agent-discoverability-audit?origin=https%3A%2F%2Fsamedaydesk.com&intent=extract%20a%20public%20web%20page%20into%20structured%20JSON",
+              "scheme": "exact",
+              "network": "eip155:8453",
+              "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+              "amount": "50000",
+              "validUntil": 1797005930
+            },
+            "signature": "0x32166c5dd58c1e2b898033271d72f43eb99b7a6730acf9bf2812e271e719f64b5c6901b3c5ed3b0a5366d13510424831f2c82db2d9835404ecca7585cdaaea0d1b"
+          }
+        ]
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "format": {
+                  "type": "string"
+                },
+                "acceptIndex": {
+                  "type": "integer"
+                },
+                "payload": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "resourceUrl": {
+                      "type": "string"
+                    },
+                    "scheme": {
+                      "type": "string"
+                    },
+                    "network": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "string"
+                    },
+                    "payTo": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "string"
+                    },
+                    "validUntil": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "resourceUrl",
+                    "scheme",
+                    "network",
+                    "asset",
+                    "payTo",
+                    "amount"
+                  ]
+                },
+                "signature": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "format",
+                "signature"
+              ]
+            }
+          }
+        },
+        "required": [
+          "offers"
+        ]
+      }
+    },
+    "bazaar": {
+      "info": {
+        "input": {
+          "type": "http",
+          "queryParams": {
+            "origin": "https://agents.samedaydesk.com",
+            "intent": "extract a public web page into structured JSON metadata headings links and JSON-LD",
+            "route": "/extract",
+            "runtimeUrl": "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fexample.com",
+            "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+            "expectedPriceUsd": 0.005
+          },
+          "method": "GET"
+        }
+      },
+      "schema": {
+        "properties": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "http"
+              },
+              "method": {
+                "const": "GET"
+              },
+              "queryParams": {
+                "type": "object",
+                "properties": {
+                  "origin": {
+                    "type": "string",
+                    "minLength": 9,
+                    "maxLength": 253
+                  },
+                  "intent": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 500
+                  },
+                  "route": {
+                    "type": "string",
+                    "pattern": "^/[^?#]*$"
+                  },
+                  "runtimeUrl": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                  },
+                  "payTo": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  "expectedPriceUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "multipleOf": 0.000001
+                  }
+                },
+                "required": [
+                  "origin",
+                  "intent"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "method",
+              "queryParams"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "required": [
+          "input"
+        ]
+      }
+    }
+  }
+}

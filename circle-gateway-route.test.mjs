@@ -67,7 +67,7 @@ test("projects exact service metadata into the direct payment-required resource"
   }, () => {});
   const challenge = JSON.parse(Buffer.from(challengeHeader, "base64").toString("utf8"));
   assert.deepEqual(challenge.resource, {
-    url: CIRCLE_GATEWAY_PATH,
+    url: `https://agents.samedaydesk.com${CIRCLE_GATEWAY_PATH}`,
     description: "fixture",
     mimeType: "application/json",
     ...RESOURCE_METADATA,

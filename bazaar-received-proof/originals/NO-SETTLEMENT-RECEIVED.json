@@ -1,0 +1,47 @@
+{
+  "schema": "pilot.expired-unused-authorization-receiving.v1",
+  "at": "2026-12-11T16:46:50.044Z",
+  "purpose": "bazaar-careers-board-20261211-v1",
+  "target": "https://agents.samedaydesk.com/data/careers-board?board=acxiom",
+  "amountAtomic": "5000",
+  "network": "eip155:8453",
+  "payer": "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b",
+  "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "nonce": "0x27f8a7970befc7f970b3a68092b9c01b611cfda424cefb3d240f41de7b2e5e97",
+  "validBefore": "1797006044",
+  "finalizedBlock": "69080810",
+  "finalizedTimestamp": "1797006537",
+  "authorizationUsedAtFinalized": false,
+  "authorizationUsedAtLatest": false,
+  "balanceAtomic": "147000",
+  "providerCharged": false,
+  "classification": "known_no_settlement",
+  "additionalSignedTransports": 0,
+  "originalJournalUnchanged": true,
+  "originals": {
+    "SIGNED-TRANSPORT-ADMISSION.json": {
+      "bytes": 547,
+      "sha256": "a7b055500b5415bba38ad7b554e7d0e980e6935a8ca8ae5b1091dfeaf3102408"
+    },
+    "PAID-ORIGINAL.json": {
+      "bytes": 527,
+      "sha256": "6d5cea62fb00634475e664948d53c2b9132d1faa521ede70e3903a58c3256504"
+    },
+    "BODY.private.json": {
+      "bytes": 1403,
+      "sha256": "59897f8c2b56f502b43267f4ba83f130a68de2877370a8c33ecf15a53d016d82"
+    },
+    "bazaar-careers-board-20261211-v1.attempt.json": {
+      "bytes": 524,
+      "sha256": "f7be43e6eb96151cf49a18aca441893875d51b9ecbdd5c7c371353a627b9f491"
+    },
+    "bazaar-careers-board-20261211-v1.send.json": {
+      "bytes": 186,
+      "sha256": "a6eadb30a437e40c4c8b0f516bbd1b4510d22663381907ffc93b7dd8403547bb"
+    },
+    "bazaar-careers-board-20261211-v1.result.json": {
+      "bytes": 380,
+      "sha256": "c27e937c31e1d8a8f06a45dfd23a02d980d0505647378ca34726b31b2df145d5"
+    }
+  }
+}

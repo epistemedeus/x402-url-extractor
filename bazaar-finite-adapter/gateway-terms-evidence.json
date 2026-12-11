@@ -1,0 +1,64 @@
+{
+  "configured": {
+    "x402Version": 2,
+    "resource": {
+      "url": "/gateway/commerce/payment-offer-preflight?url=https%3A%2F%2Fagents.samedaydesk.com%2Fdefi%2Fmorpho-position%3Faddress%3D0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e",
+      "mimeType": "application/json"
+    },
+    "accepts": [
+      {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "amount": "5000",
+        "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+        "maxTimeoutSeconds": 604900,
+        "extra": {
+          "name": "GatewayWalletBatched",
+          "version": "1",
+          "verifyingContract": "0x77777777dcc4d5a8b6e418fd04d8997ef11000ee"
+        }
+      }
+    ],
+    "extensions": {
+      "bazaar": {
+        "info": {
+          "input": {
+            "type": "http",
+            "method": "GET"
+          }
+        }
+      }
+    }
+  },
+  "failure": {
+    "unsigned": true,
+    "incompatibilities": [
+      "relative_resource",
+      "timeout_not_finite",
+      "eip712_not_usd_coin_v2"
+    ],
+    "finiteRefusal": "finite_route_resource_not_absolute_request",
+    "amountAtomic": "5000",
+    "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+    "verifyingContract": "0x77777777dcc4d5a8b6e418fd04d8997ef11000ee"
+  },
+  "recovery": {
+    "unsigned": true,
+    "resource": "https://agents.samedaydesk.com/gateway/commerce/payment-offer-preflight?url=https%3A%2F%2Fagents.samedaydesk.com%2Fdefi%2Fmorpho-position%3Faddress%3D0x8ee9c15c3e5332cbc6ef39a2bb036c63c6549b6e",
+    "incompatibilities": [
+      "timeout_not_finite",
+      "eip712_not_usd_coin_v2"
+    ],
+    "finiteRefusal": "finite_route_eip712_domain",
+    "maxTimeoutSeconds": 604900,
+    "eip712Name": "GatewayWalletBatched",
+    "eip712Version": "1",
+    "verifyingContract": "0x77777777dcc4d5a8b6e418fd04d8997ef11000ee",
+    "amountAtomic": "5000",
+    "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+    "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "gatewayRefused": true,
+    "finiteAtomic": "100000"
+  }
+}

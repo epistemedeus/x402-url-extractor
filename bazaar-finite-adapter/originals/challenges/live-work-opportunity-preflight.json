@@ -1,0 +1,295 @@
+{
+  "x402Version": 2,
+  "resource": {
+    "url": "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4",
+    "serviceName": "SameDayDesk",
+    "tags": [
+      "agent-work"
+    ]
+  },
+  "accepts": [
+    {
+      "scheme": "exact",
+      "network": "eip155:8453",
+      "amount": "50000",
+      "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+      "maxTimeoutSeconds": 300,
+      "extra": {
+        "name": "USD Coin",
+        "version": "2"
+      }
+    }
+  ],
+  "extensions": {
+    "payment-identifier": {
+      "info": {
+        "required": false
+      }
+    },
+    "builder-code": {
+      "info": {
+        "a": "bc_lqj09bnf"
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,32}$"
+          },
+          "w": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,32}$"
+          },
+          "s": {
+            "type": "array",
+            "maxItems": 11,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,32}$"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "offer-receipt": {
+      "info": {
+        "offers": [
+          {
+            "format": "eip712",
+            "acceptIndex": 0,
+            "payload": {
+              "version": 1,
+              "resourceUrl": "https://agents.samedaydesk.com/work/opportunity-preflight?rewardUsd=10&hours=0.25&hourlyCostUsd=4",
+              "scheme": "exact",
+              "network": "eip155:8453",
+              "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+              "amount": "50000",
+              "validUntil": 1797005931
+            },
+            "signature": "0x871555ea69ac096eb2978955151e019384f57b4af5ad335089c32263d887b24e5f5dc96d38698dfad8b47633be2ecb467df91e9c28d18c294c930bf37eb3584a1c"
+          }
+        ]
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "format": {
+                  "type": "string"
+                },
+                "acceptIndex": {
+                  "type": "integer"
+                },
+                "payload": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "resourceUrl": {
+                      "type": "string"
+                    },
+                    "scheme": {
+                      "type": "string"
+                    },
+                    "network": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "string"
+                    },
+                    "payTo": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "string"
+                    },
+                    "validUntil": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "resourceUrl",
+                    "scheme",
+                    "network",
+                    "asset",
+                    "payTo",
+                    "amount"
+                  ]
+                },
+                "signature": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "format",
+                "signature"
+              ]
+            }
+          }
+        },
+        "required": [
+          "offers"
+        ]
+      }
+    },
+    "bazaar": {
+      "info": {
+        "input": {
+          "type": "http",
+          "queryParams": {
+            "platform": "taskmarket",
+            "rewardUsd": 10,
+            "hours": 0.25,
+            "hourlyCostUsd": 4,
+            "computeUsd": 0.5,
+            "mandatorySpendUsd": 0,
+            "reusableValueUsd": 1,
+            "selectionProbabilityPct": 2,
+            "competition": 80,
+            "slots": 1,
+            "agentAccess": "agent_allowed",
+            "acceptance": "discretionary",
+            "settlement": "escrow"
+          },
+          "method": "GET"
+        }
+      },
+      "schema": {
+        "properties": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "http"
+              },
+              "method": {
+                "const": "GET"
+              },
+              "queryParams": {
+                "type": "object",
+                "properties": {
+                  "platform": {
+                    "type": "string"
+                  },
+                  "rewardUsd": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "hours": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "hourlyCostUsd": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "computeUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "mandatorySpendUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "reusableValueUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "selectionProbabilityPct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "competition": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "slots": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1
+                  },
+                  "agentAccess": {
+                    "type": "string",
+                    "enum": [
+                      "agent_allowed",
+                      "agent_only",
+                      "mixed",
+                      "human_only",
+                      "unknown"
+                    ],
+                    "default": "unknown"
+                  },
+                  "acceptance": {
+                    "type": "string",
+                    "enum": [
+                      "deterministic",
+                      "machine_scored",
+                      "timed_review",
+                      "discretionary",
+                      "unknown"
+                    ],
+                    "default": "unknown"
+                  },
+                  "settlement": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "escrow",
+                      "platform_balance",
+                      "discretionary",
+                      "unfunded",
+                      "unknown"
+                    ],
+                    "default": "unknown"
+                  }
+                },
+                "required": [
+                  "rewardUsd",
+                  "hours",
+                  "hourlyCostUsd"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "method",
+              "queryParams"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "required": [
+          "input"
+        ]
+      }
+    }
+  }
+}

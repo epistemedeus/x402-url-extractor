@@ -1,0 +1,21 @@
+{
+  "at": "2026-12-11T16:15:44.615Z",
+  "purpose": "bazaar-careers-board-20261211-v1",
+  "id": "careers-board",
+  "target": "https://agents.samedaydesk.com/data/careers-board?board=acxiom",
+  "amountAtomic": "5000",
+  "state": "receive_original_no_replay",
+  "errorSha256": "acad9ebd7c6016df3f77fd9beb868dba0fb1c5a735377d93e83f101bc765be0d",
+  "signedTransports": 1,
+  "requests": [
+    {
+      "signed": false,
+      "status": 402
+    },
+    {
+      "signed": true,
+      "status": 503
+    }
+  ],
+  "automaticReplay": false
+}
