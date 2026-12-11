@@ -11,14 +11,17 @@ import {
 test("declares one valid provider identity and route-specific tags for all paid routes", () => {
   const validation = validateBazaarResourceMetadata();
   assert.deepEqual(validation, { valid: true, errors: [] });
-  assert.equal(Object.keys(BAZAAR_RESOURCE_METADATA).length, 27);
+  assert.equal(Object.keys(BAZAAR_RESOURCE_METADATA).length, 28);
   assert.deepEqual(new Set(Object.values(BAZAAR_RESOURCE_METADATA).map((entry) => entry.serviceName)), new Set(["SameDayDesk"]));
   assert.equal(BAZAAR_SERVICE_ICON_URL, "https://samedaydesk.com/favicon.svg");
   assert.deepEqual(bazaarResourceMetadataFor("/extract"), {
     serviceName: "SameDayDesk",
-    tags: ["web", "web-extraction", "clean-text", "llm-ready", "structured-json"],
+    tags: ["web", "extract", "markdown", "json-ld", "scrape"],
     iconUrl: "https://samedaydesk.com/favicon.svg",
   });
+  assert.deepEqual(bazaarResourceMetadataFor("/read").tags, ["web", "markdown", "read", "extract", "agent"]);
+  assert.deepEqual(bazaarResourceMetadataFor("/enrich").tags, ["company", "enrich", "domain", "b2b", "research"]);
+  assert.deepEqual(bazaarResourceMetadataFor("/credits/pack-100").tags, ["credits", "web", "markdown", "extract", "prepaid"]);
   assert.throws(() => bazaarResourceMetadataFor("/missing"), /Missing Bazaar resource metadata/);
 });
 

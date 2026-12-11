@@ -55,6 +55,7 @@ function flatten(text) {
 
 export function mcpToolNameForRoute(route) {
   if (route === "/extract/batch") return "extract_batch";
+  if (route === "/credits/pack-100") return "credits_pack_100";
   const segment = String(route || "").split("/").filter(Boolean).at(-1);
   if (!segment) throw new Error(`cannot derive MCP tool name from ${route || "empty route"}`);
   return segment.replaceAll("-", "_");

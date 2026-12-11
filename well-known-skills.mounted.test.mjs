@@ -96,7 +96,7 @@ async function startMerchant(t, extraEnv = {}) {
       const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-4000)}`)), 20_000);
       const onData = (chunk) => {
         output = `${output}${chunk}`.slice(-20_000);
-        if (output.includes("x402-merchant listening") && output.includes("MCP server:  POST /mcp (26 paid tools)")) {
+        if (output.includes("x402-merchant listening") && output.includes("MCP server:  POST /mcp (27 paid tools)")) {
           clearTimeout(timer);
           resolve();
         }
@@ -240,9 +240,9 @@ test("R8 contest health metadata stays disjoint and the configured MCP inventory
   assert.equal(proof.status, 404);
   const mcp = await fetch(`${merchant.base}/mcp`).then((r) => r.json());
   assert.equal(mcp.registered, true);
-  assert.equal(mcp.paidToolCount, 26);
+  assert.equal(mcp.paidToolCount, 27);
   assert.equal(mcp.toolCount, mcp.tools.length);
-  assert.equal(mcp.tools.filter((tool) => tool.charged).length, 26);
+  assert.equal(mcp.tools.filter((tool) => tool.charged).length, 27);
   assert.equal(mcp.tools.some((tool) => tool.name === "extract_batch" && tool.charged === true), true);
   assert.equal(mcp.tools.some((tool) => tool.name === "lockfile_pin_delta"), false);
   assert.equal(mcp.tools.some((tool) => tool.name === "page_change"), false);

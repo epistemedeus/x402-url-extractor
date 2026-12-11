@@ -717,7 +717,7 @@ test("a second HTTP client retrieves a retained receipt with only the returned g
   assert.equal(gateway.machineCommerce.usefulResultRetention.price, "free");
   const mcp = await fetch(`${merchant.base}/mcp`).then((response) => response.json());
   assert.equal(mcp.usefulResultGrant, "https://agents.samedaydesk.com/.well-known/useful-result-reuse/retained");
-  assert.equal(mcp.paidToolCount, 25);
+  assert.equal(mcp.paidToolCount, 26);
   assert.equal(mcp.toolCount, mcp.tools.length);
   assert.equal(mcp.tools.filter((tool) => tool.charged).length, mcp.paidToolCount);
   const openapi = await fetch(`${merchant.base}/openapi.json`).then((response) => response.json());

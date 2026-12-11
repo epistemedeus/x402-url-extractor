@@ -68,7 +68,7 @@ const wave8Profiles = [
   { path: surface, query: { origin: "https://ein.llc" }, exactRoute: `${surface}?origin=https://ein.llc`,
     description: "MCP and OpenAPI context budget audit for one public service: measure discovery bytes, estimated tokens and selection contracts before calling or paying.", outputFields: ["decision"], amount: "10000" },
   { path: "/read", query: { url: "https://example.com" },
-    description: "Webpage to Markdown for AI agents from one public URL: return bounded readable text with source status and truncation details without JavaScript execution.", outputFields: ["url", "markdown"], amount: "5000" },
+    description: "Fetch any public web page as clean LLM-ready Markdown from one URL. Returns bounded readable text, source status, and truncation details without JavaScript.", outputFields: ["url", "markdown"], amount: "50000" },
 ];
 const complete = [
   ["extract", resource(extract, { url: "https://example.com" })],
@@ -997,9 +997,9 @@ test("Lane B eight unsigned examples expose typed Bazaar output without changing
     ["chain receipt", "/chain/transaction-receipt", ["decision", "transaction"], undefined, 2000],
     ["contract search", search, ["decision"], undefined, 10000],
     ["surface audit", surface, ["decision"], undefined, 10000],
-    ["company enrichment", resource("/enrich", { domain: "stripe.com" }), ["domain", "company"], undefined, 50000],
+    ["company enrichment", resource("/enrich", { domain: "stripe.com" }), ["domain", "company"], undefined, 250000],
     ["deep audit", resource("/deep-audit", { domain: "stripe.com" }), ["summary"], undefined, 250000],
-    ["web reading", resource("/read", { url: "https://example.com/" }), ["url", "markdown"], undefined, 5000],
+    ["web reading", resource("/read", { url: "https://example.com/" }), ["url", "markdown"], undefined, 50000],
   ];
   const python = await pythonQuotes(base, publicHost, cases);
   const retry = new QuoteX402ResourceServer();

@@ -147,6 +147,12 @@ const CLOSED_MCP_PRODUCTS = Object.freeze({
     resource: "mcp://tool/read",
     httpRoute: "/read",
   }),
+  credits_pack_100: Object.freeze({
+    tool: "credits_pack_100",
+    productSku: "samedaydesk-credits-pack-100",
+    resource: "mcp://tool/credits_pack_100",
+    httpRoute: "/credits/pack-100",
+  }),
   scan: Object.freeze({
     tool: "scan",
     productSku: "samedaydesk-scan",

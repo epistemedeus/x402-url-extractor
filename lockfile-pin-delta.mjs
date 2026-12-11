@@ -347,7 +347,7 @@ export function formatLockfilePinDeltaResult(report, {
       modelCosts: "none",
       liveExtractPriceUsd: "0.005",
       monetaryMargin: null,
-      note: "Default price matches live GET /extract $0.005. Margin is not proven.",
+      note: "Default price is $0.005. Margin is not proven.",
     },
     boundary: lockfilePinDeltaBoundary(),
     limits: {

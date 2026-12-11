@@ -160,7 +160,7 @@ async function createMppCredential(response) {
     methods: [evmClient({
       account,
       currencies: [mppAssetForNetwork(NETWORK)],
-      maxAmount: "0.01",
+      maxAmount: "0.05",
     })],
     polyfill: false,
   });
@@ -182,7 +182,7 @@ test("flag off leaves live extract and catalogs unchanged", { timeout: 60_000 },
   });
   merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url, enabled: false });
   const deadline = Date.now() + 20_000;
-  while (!merchant.output().includes("MCP server:  POST /mcp (25 paid tools)")) {
+  while (!merchant.output().includes("MCP server:  POST /mcp (26 paid tools)")) {
     if (Date.now() > deadline) throw new Error(`MCP mount timed out:\n${merchant.output().slice(-2000)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -193,7 +193,7 @@ test("flag off leaves live extract and catalogs unchanged", { timeout: 60_000 },
     fetch(`${merchant.base}/.well-known/x402`).then((r) => r.json()),
   ]);
   assert.equal(openapi.paths[LOCKFILE_PIN_DELTA_PATH], undefined);
-  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 29);
+  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 30);
   assert.equal(catalog.actions.some((action) => action.route === LOCKFILE_PIN_DELTA_PATH), false);
   assert.equal(manifest.items.some((item) => item.resource?.routeTemplate === LOCKFILE_PIN_DELTA_PATH), false);
   assert.equal(extract.status, 402);
@@ -309,7 +309,7 @@ test("mounted success, no-change, malformed, oversize, and wrong-replay-input", 
   });
   merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url });
   const deadline = Date.now() + 20_000;
-  while (!merchant.output().includes("MCP server:  POST /mcp (26 paid tools)")) {
+  while (!merchant.output().includes("MCP server:  POST /mcp (27 paid tools)")) {
     if (Date.now() > deadline) throw new Error(`MCP mount timed out:\n${merchant.output().slice(-2000)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -342,14 +342,14 @@ test("mounted success, no-change, malformed, oversize, and wrong-replay-input", 
 
   const openapi = await fetch(`${merchant.base}/openapi.json`).then((r) => r.json());
   assert.equal(openapi.paths[LOCKFILE_PIN_DELTA_PATH].post.operationId, "compareLockfilePinDelta");
-  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 30);
+  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 31);
   const lockfileProtocols = (openapi.paths[LOCKFILE_PIN_DELTA_PATH].post["x-payment-info"]?.protocols || [])
     .flatMap((entry) => Object.keys(entry || {}));
   assert.deepEqual(lockfileProtocols, ["x402"]);
   const mppOpenapi = await fetch(`${merchant.base}/mpp-openapi.json`).then((r) => r.json());
   assert.equal(mppOpenapi.paths[LOCKFILE_PIN_DELTA_PATH], undefined);
   const mppPaid = Object.values(mppOpenapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length;
-  assert.equal(mppPaid, 28, "MPP OpenAPI stays the dual-stack catalog without this x402-only route");
+  assert.equal(mppPaid, 29, "MPP OpenAPI stays the dual-stack catalog without this x402-only route");
   const catalog = await fetch(`${merchant.base}/api/actions`).then((r) => r.json());
   const lockfileAction = catalog.actions.find((action) => action.route === LOCKFILE_PIN_DELTA_PATH);
   assert.deepEqual(lockfileAction.paymentProtocols, ["x402"]);
@@ -449,7 +449,7 @@ test("mounted success, no-change, malformed, oversize, and wrong-replay-input", 
     const descriptor = await fetch(`${merchant.base}/mcp`).then((response) => response.json());
     const agreement = compareMcpCatalog(descriptor, tools);
     assert.equal(agreement.ok, true, JSON.stringify(agreement.differences));
-    assert.equal(descriptor.paidToolCount, 26);
+    assert.equal(descriptor.paidToolCount, 27);
     assert.equal(tools.some((tool) => tool.name === "recover_paid_result"), true);
     assert.equal(tools.some((tool) => tool.name === "report_caller_result"), true);
     const tool = tools.find((entry) => entry.name === "lockfile_pin_delta");
@@ -589,7 +589,7 @@ test("lockfile flag does not disable production extract_batch", { timeout: 60_00
     extraEnv: { EXTRACT_BATCH_ENABLED: "1" },
   });
   const deadline = Date.now() + 20_000;
-  while (!merchant.output().includes("MCP server:  POST /mcp (27 paid tools)")) {
+  while (!merchant.output().includes("MCP server:  POST /mcp (28 paid tools)")) {
     if (Date.now() > deadline) throw new Error(`MCP mount timed out:\n${merchant.output().slice(-2000)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -601,7 +601,7 @@ test("lockfile flag does not disable production extract_batch", { timeout: 60_00
   ]);
   assert.equal(openapi.paths[EXTRACT_BATCH_PATH].post.operationId, "extractPublicUrlsBatch");
   assert.equal(openapi.paths[LOCKFILE_PIN_DELTA_PATH].post.operationId, "compareLockfilePinDelta");
-  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 31);
+  assert.equal(Object.values(openapi.paths).flatMap(Object.values).filter((op) => op?.["x-payment-info"]).length, 32);
   assert.equal(catalog.actions.some((action) => action.route === EXTRACT_BATCH_PATH), true);
   assert.equal(catalog.actions.some((action) => action.route === LOCKFILE_PIN_DELTA_PATH), true);
   assert.equal(batch.status, 402);
@@ -619,7 +619,7 @@ test("lockfile flag does not disable production extract_batch", { timeout: 60_00
     const descriptor = await fetch(`${merchant.base}/mcp`).then((response) => response.json());
     const agreement = compareMcpCatalog(descriptor, tools);
     assert.equal(agreement.ok, true, JSON.stringify(agreement.differences));
-    assert.equal(descriptor.paidToolCount, 27);
+    assert.equal(descriptor.paidToolCount, 28);
     assert.ok(tools.some((tool) => tool.name === "extract_batch"));
     assert.ok(tools.some((tool) => tool.name === "lockfile_pin_delta"));
     assert.equal(tools.some((tool) => tool.name === "recover_paid_result"), true);

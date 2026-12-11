@@ -23,7 +23,7 @@ const PUBLIC_URL = "https://agents.samedaydesk.com";
 const NETWORK = "eip155:8453";
 const ASSET = usdcTermsForNetwork(NETWORK).asset;
 const DECLARED = [
-  { name: "extract", method: "GET", path: "/extract", amount: "5000", wrongMethod: "POST" },
+  { name: "extract", method: "GET", path: "/extract", amount: "50000", wrongMethod: "POST" },
   { name: "extract_batch", method: "POST", path: EXTRACT_BATCH_PATH, amount: EXTRACT_BATCH_AMOUNT_ATOMIC, wrongMethod: "GET" },
   { name: "lockfile_pin_delta", method: "POST", path: LOCKFILE_PIN_DELTA_PATH, amount: LOCKFILE_PIN_DELTA_AMOUNT_ATOMIC, wrongMethod: "GET" },
 ];
@@ -101,7 +101,7 @@ async function startMerchant(dataDir, facilitatorUrl) {
     const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 20_000);
     const onData = (chunk) => {
       output = `${output}${chunk}`.slice(-40_000);
-      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (27 paid tools)")) return;
+      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (28 paid tools)")) return;
       clearTimeout(timer);
       resolve();
     };
@@ -158,11 +158,11 @@ test("declared methods, tool text, catalogs, and output schemas stay aligned", {
     fetch(`${merchant.base}/llms.txt`).then((response) => response.text()),
     fetch(`${merchant.base}/`).then((response) => response.json()),
   ]);
-  assert.equal(catalog.actions.length, 27);
+  assert.equal(catalog.actions.length, 28);
   assert.equal(catalog.freeRecipes.every((recipe) => recipe.charged === false && recipe.priceAtomicUsdc === null), true);
   assert.equal(JSON.stringify(catalog.freeRecipes).includes("not mcp://"), false);
   assert.equal(JSON.stringify(gateway).includes("not mcp://"), false);
-  assert.match(gateway.paidRoutes["GET /extract?url="], /^\$0\.005 - /);
+  assert.match(gateway.paidRoutes["GET /extract?url="], /^\$0\.05 - /);
   assert.match(gateway.paidRoutes["POST /extract/batch"], /^\$0\.01 - /);
   assert.match(gateway.paidRoutes["POST /lockfile-pin-delta"], /^\$0\.005 - /);
   for (const declared of DECLARED) {

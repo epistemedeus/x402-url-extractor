@@ -21,7 +21,7 @@ const SCOPED_HEADER_BUDGET_BYTES = 6500;
 const REQUIRED_BEFORE_OFFER = new Set(["/extract", "/enrich"]);
 const BARE_DISCOVERY = [
   [AUDIT, "10000", ["origin", "route"], "decision"],
-  ["/read", "5000", ["url"], "markdown"],
+  ["/read", "50000", ["url"], "markdown"],
   ["/commerce/ein-intake-precheck", "1000", ["service", "formed", "hasEin"], "stateFeeCents"],
 ];
 const GATEWAY_HOST = "agents.samedaydesk.com";

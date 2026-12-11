@@ -8,12 +8,12 @@ test("publishes unique action-oriented titles for every live MCP tool", () => {
   const freeNames = new Set(["page_change", "careers_board_cold", "report_caller_result", "trial_read"]);
   const paid = metadata.filter((entry) => !freeNames.has(entry.name));
   const free = metadata.filter((entry) => freeNames.has(entry.name));
-  assert.equal(paid.length, 27);
+  assert.equal(paid.length, 28);
   assert.equal(free.length, 4);
   assert.equal(new Set(metadata.map((entry) => entry.name)).size, metadata.length);
   assert.equal(new Set(metadata.map((entry) => entry.title)).size, metadata.length);
   for (const entry of paid) {
-    assert.match(entry.title, /^(?:Extract|Read|Scan|Generate|Enrich|Audit|Inspect|Plan|Underwrite|Replay|Preflight|Verify|Evaluate|Search)\b/);
+    assert.match(entry.title, /^(?:Extract|Read|Scan|Generate|Enrich|Audit|Inspect|Plan|Underwrite|Replay|Preflight|Verify|Evaluate|Search|Buy)\b/);
   }
   for (const entry of free) {
     assert.match(entry.description, /charged is false/);
