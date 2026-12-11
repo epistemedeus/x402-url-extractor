@@ -209,3 +209,39 @@ test("rejects malformed market IDs and unsupported chains before any upstream ca
   await assert.rejects(() => morphoMarketUnderwrite("0x1234", { fetchImpl: shouldNotFetch }), /32-byte/);
   await assert.rejects(() => morphoMarketUnderwrite(MARKET_ID, { chainId: 1, fetchImpl: shouldNotFetch }), /Base mainnet only/);
 });
+
+test("AssetPrice selection keeps usd and omits unsupported timestamp", async () => {
+  let query = "";
+  const result = await morphoMarketUnderwrite(MARKET_ID, {
+    endpoint: "https://graphql.test",
+    restBase: "https://rest.test",
+    rpcCheck: false,
+    now: () => 1786240500 * 1000,
+    fetchImpl: async (url, options) => {
+      if (url !== "https://graphql.test") return fixtureFetch()(url, options);
+      query = JSON.parse(options.body).query;
+      const assetPrices = [...query.matchAll(/price\s*\{([^}]*)\}/g)].map((match) => match[1].trim());
+      if (assetPrices.some((fields) => /\btimestamp\b/.test(fields))) {
+        return response({
+          errors: [{ message: 'Cannot query field "timestamp" on type "AssetPrice".' }],
+        }, 400);
+      }
+      const accepted = await fixtureFetch()(url, options);
+      const payload = await accepted.json();
+      delete payload.data.marketById.loanAsset.price.timestamp;
+      delete payload.data.marketById.collateralAsset.price.timestamp;
+      return response(payload);
+    },
+  });
+
+  assert.equal(query.includes("price { usd timestamp }"), false);
+  assert.equal(query.includes("isListed"), false);
+  assert.equal(query.includes("collateralAsset { address name symbol decimals price { usd } }"), true);
+  assert.equal(query.includes("loanAsset { address name symbol decimals price { usd } }"), true);
+  assert.equal(query.includes("blockNumber timestamp price"), true);
+  assert.equal(result.ok, true);
+  assert.equal(result.market.assets.loan.price.usd, 1);
+  assert.equal(result.market.assets.collateral.price.usd, 2);
+  assert.equal(result.market.state.indexedAt, new Date(1786240200 * 1000).toISOString());
+  assert.equal(result.decisionChecks.find((item) => item.id === "price_freshness").status, "unknown");
+});

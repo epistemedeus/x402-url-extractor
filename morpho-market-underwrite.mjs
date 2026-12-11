@@ -55,8 +55,8 @@ const MARKET_QUERY = `
       creationBlockNumber
       creationTimestamp
       irmAddress
-      collateralAsset { address name symbol decimals isListed price { usd timestamp } }
-      loanAsset { address name symbol decimals isListed price { usd timestamp } }
+      collateralAsset { address name symbol decimals price { usd } }
+      loanAsset { address name symbol decimals price { usd } }
       oracle { address type }
       badDebt { underlying usd }
       realizedBadDebt { underlying usd }
