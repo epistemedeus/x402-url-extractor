@@ -22,6 +22,7 @@ export const MAIN_BINDINGS = Object.freeze({
     args: Object.freeze(["deployment", "list", "--project", "39cd108e-7036-40cd-97a7-8a86efa1cfd0", "--service", "1c51e546-ce5f-4d54-9ff9-ef9603674b01", "--environment", "02b78d43-d0f3-48b0-91ed-a2763ef8d2bd", "--limit", "2", "--json"]),
     session: "pilot-bazaar-settlement-20261211",
   }),
+  providerModule: "bazaar-remaining/gateway-provider.mjs",
   http: "global fetch",
   admission: "bazaar-remaining/remaining-admission.json",
   receiveApproved: "bazaar-remaining/receive-approved.mjs",
@@ -174,14 +175,73 @@ function assertQuote(row, quote) {
   check(quote.walletAccessed !== true && quote.paymentSigned !== true && quote.paymentSent !== true, "quote_already_signed");
 }
 
-function loadReceipts(dir) {
-  if (!existsSync(dir)) return [];
+const EXTRACT_TARGET = "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com";
+
+function extractLayout(roundDirectory) {
+  const parent = path.dirname(roundDirectory);
+  return {
+    paidPath: path.join(parent, "EXTRACT-PAID-R1-ORIGINAL.json"),
+    chainPath: path.join(parent, "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json"),
+  };
+}
+
+function currentExtractFinality(commitments, transaction) {
+  return (commitments?.qualifiedOriginalSuccessors || []).find((row) => row?.id === "extract" && row.finalized === true && lower(row.transaction) === lower(transaction)) || null;
+}
+
+function normalizeExtract(paid, chain, round, commitments) {
+  const transaction = paid?.result?.transaction;
+  check(paid?.id === "extract" && chain?.id === "extract", "extract_id_mismatch");
+  check(paid?.target === EXTRACT_TARGET && chain?.target === EXTRACT_TARGET, "extract_id_mismatch");
+  check(String(paid?.amountAtomic) === "5000" && String(chain?.amountAtomic) === "5000", "extract_id_mismatch");
+  check(paid?.result?.state === "paid_response_received" && chain?.state === "paid_response_received", "extract_proof_missing");
+  check(typeof transaction === "string" && chain?.transaction === transaction && /^0x[0-9a-f]{64}$/i.test(transaction), "extract_id_mismatch");
+  check(lower(chain.asset) === lower(ASSET), "extract_proof_missing");
+  check(lower(chain.payer) === lower(round?.pins?.payer) && lower(chain.payee) === lower(round?.pins?.recipient), "extract_proof_missing");
+  check(chain.signedReceiptVerified === true && chain.receiptTransactionBound === true && chain.chainTransferVerified === true, "extract_proof_missing");
+  check(paid.signedTransports === 1 && paid.additionalSignedTransports === 0 && chain.additionalSignedTransports === 0, "extract_proof_missing");
+  check(chain.matchingTransfers === 1, chain.matchingTransfers > 1 ? "duplicate_transfer" : "extract_proof_missing");
+  check(chain.finalized === false, "extract_snapshot_finality");
+  check(currentExtractFinality(commitments, transaction), "extract_not_final");
+  return {
+    id: "extract",
+    target: EXTRACT_TARGET,
+    amountAtomic: "5000",
+    result: { state: "paid_response_received", transaction },
+    signedTransports: 1,
+    additionalSignedTransports: 0,
+  };
+}
+
+function loadReceipts(dir, round, commitments) {
   const receipts = [];
-  for (const name of readdirSync(dir, { withFileTypes: true })) {
-    if (!name.isDirectory()) continue;
-    const file = path.join(dir, name.name, "PAID-ORIGINAL.json");
-    if (existsSync(file)) receipts.push(JSON.parse(readFileSync(file, "utf8")));
+  let syntheticExtract = false;
+  if (existsSync(dir)) {
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      if (!name.isDirectory()) continue;
+      const file = path.join(dir, name.name, "PAID-ORIGINAL.json");
+      if (!existsSync(file)) continue;
+      const record = JSON.parse(readFileSync(file, "utf8"));
+      if (name.name === "extract" || record?.id === "extract") {
+        syntheticExtract = true;
+        continue;
+      }
+      receipts.push(record);
+    }
   }
+  const { paidPath, chainPath } = extractLayout(dir);
+  const paidExists = existsSync(paidPath);
+  const chainExists = existsSync(chainPath);
+  if (!paidExists && !chainExists) return receipts;
+  check(paidExists && chainExists, "extract_proof_missing");
+  check(!syntheticExtract, "duplicate_transfer");
+  const snapshot = readFileSync(chainPath);
+  const paid = JSON.parse(readFileSync(paidPath, "utf8"));
+  const chain = JSON.parse(snapshot.toString("utf8"));
+  const normalized = normalizeExtract(paid, chain, round, commitments);
+  check(!receipts.some((record) => lower(record?.result?.transaction) === lower(normalized.result.transaction)), "duplicate_transfer");
+  receipts.push(normalized);
+  check(readFileSync(chainPath).equals(snapshot) && chain.finalized === false, "extract_snapshot_finality");
   return receipts;
 }
 
@@ -209,8 +269,7 @@ async function loadCanary() {
 }
 
 async function loadProvider() {
-  const file = process.env.BAZAAR_PROVIDER;
-  check(file, "provider_unbound");
+  const file = process.env.BAZAAR_PROVIDER || fileURLToPath(new URL("./gateway-provider.mjs", import.meta.url));
   return import(pathToFileURL(file).href);
 }
 
@@ -268,7 +327,7 @@ export async function main(argv = process.argv.slice(2)) {
   const round = await loadRound();
   const commitments = round.commitments();
   check((commitments.unresolved || []).length === 0, "unresolved_owner_attempt_receive_before_any_new_send");
-  const counted = countReceipts(loadReceipts(roundDir()), commitments.knownNoSettlement);
+  const counted = countReceipts(loadReceipts(roundDir(), round, commitments), commitments.knownNoSettlement);
   check(counted.alreadyPaid === ALREADY_PAID_ATOMIC && counted.settledIds === ALREADY_PAID.length, "already_paid_join");
   const openPaid = counted.remainingPaid + counted.extraPaid;
   check(openPaid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");

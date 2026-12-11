@@ -27,6 +27,13 @@ const logs = [];
 let serial = 0;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const EXTRACT_TX = "0x0b1381924e46a1f30cf7966930813db50eebd340b2ac66681bee3a4e309dd090";
+const EXTRACT_TARGET = "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com";
+const ROW_AMOUNTS = {
+  "opportunity-preflight": "50000",
+  "agent-discoverability-audit": "50000",
+  "careers-board-liveramp": "5000",
+};
 const b064File = path.join(root, "policy-b064.mjs");
 writeFileSync(b064File, execFileSync("git", ["-C", repo, "cat-file", "blob", "7c22c884d3cf93f06ec1306855dc97c88c59a044"]));
 const candidateFile = path.join(repo, "bazaar-finite-adapter", "owner-canary-policy.mjs");
@@ -57,11 +64,13 @@ export const pins = {
   receiptSigner: "0x299418332bC95c6Cd0122f63A271a04365314902",
 };
 const historical = ${JSON.stringify(join)};
+const finality = [{ id: "extract", transaction: ${JSON.stringify(EXTRACT_TX)}, finalized: true }];
 export function commitments() {
   trace("commitments");
-  if (process.env.SCENARIO === "unresolved") return { unresolved: [{ id: "other-signed-attempt" }], knownNoSettlement: [] };
-  if (process.env.SCENARIO === "nojoin") return { unresolved: [], knownNoSettlement: [] };
-  return { unresolved: [], knownNoSettlement: [historical], liveCommitmentAtomic: "0" };
+  if (process.env.SCENARIO === "unresolved") return { unresolved: [{ id: "other-signed-attempt" }], knownNoSettlement: [], qualifiedOriginalSuccessors: [] };
+  if (process.env.SCENARIO === "nofinality") return { unresolved: [], knownNoSettlement: [historical], qualifiedOriginalSuccessors: [] };
+  if (process.env.SCENARIO === "nojoin") return { unresolved: [], knownNoSettlement: [], qualifiedOriginalSuccessors: finality };
+  return { unresolved: [], knownNoSettlement: [historical], qualifiedOriginalSuccessors: finality, liveCommitmentAtomic: "0" };
 }
 export function codeState(expected) {
   trace("code-state");
@@ -131,6 +140,40 @@ export async function fetch() {
 }
 `);
 
+writeFileSync(path.join(root, "railway-exec.mjs"), `import { appendFileSync } from "node:fs";
+export async function exec(args) {
+  appendFileSync(process.env.TRACE, (args[0] === "deployment" ? "railway-deployment" : "railway-variable") + "\\n");
+  if (args[0] === "deployment") {
+    const row = { id: process.env.LIVE_DEPLOYMENT, status: process.env.DEPLOY_STATUS || "SUCCESS", meta: { commitHash: process.env.LIVE_SOURCE } };
+    if (process.env.DEPLOY_STATUS === "FAILED") return [row, { id: process.env.LIVE_DEPLOYMENT, status: "SUCCESS", meta: { commitHash: process.env.LIVE_SOURCE } }];
+    return [row];
+  }
+  return {
+    FACILITATOR: process.env.FACILITATOR || "cdp",
+    COMMERCE_INTERNAL_TOKEN: "injected-transport-token-not-a-key",
+    COMMERCE_PAYER_CLASSES: JSON.stringify([{ address: "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b", class: "internal" }]),
+  };
+}
+`);
+
+writeFileSync(path.join(root, "quote-http.mjs"), `import { appendFileSync } from "node:fs";
+export async function fetch(url) {
+  appendFileSync(process.env.TRACE, "quote-http\\n");
+  const accept = {
+    scheme: "exact",
+    network: "eip155:8453",
+    amount: process.env.QUOTE_AMOUNT,
+    asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    payTo: process.env.QUOTE_PAYTO,
+    maxTimeoutSeconds: 300,
+    extra: { name: "USD Coin", version: "2" },
+    outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+  };
+  const body = { x402Version: 2, resource: { url }, accepts: [accept] };
+  return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(body)).toString("base64") } });
+}
+`);
+
 writeFileSync(path.join(root, "canary.mjs"), `import { appendFileSync, existsSync } from "node:fs";
 import { ASSET, NETWORK, pins } from "./round.mjs";
 const trace = (event) => appendFileSync(process.env.TRACE, event + "\\n");
@@ -167,6 +210,7 @@ export async function runOwnerCanary({ env, fetchImpl }) {
     method: "GET", redirect: "error",
     headers: { ...headers, "payment-signature": Buffer.from(JSON.stringify(payload)).toString("base64"), "x-samedaydesk-validation-marker": env.OWNER_CANARY_PURPOSE_ID },
   });
+  if (process.env.CANARY_MODE === "timeout") throw new Error("send_timeout");
   return { state: "paid_response_received", transaction: "0x${"22".repeat(32)}", httpStatus: 200 };
 }
 `);
@@ -207,13 +251,59 @@ function settledRecord(row, index) {
   };
 }
 
-function seedAuthoritative(dir) {
-  ALREADY_PAID.forEach((row, index) => seedPaid(dir, row.directory, settledRecord(row, index)));
+function writeExtractPair(parent, overrides = {}) {
+  const paid = {
+    id: "extract",
+    target: EXTRACT_TARGET,
+    amountAtomic: "5000",
+    signedTransports: 1,
+    additionalSignedTransports: 0,
+    result: { state: "paid_response_received", transaction: EXTRACT_TX },
+    ...overrides.paid,
+  };
+  const chain = {
+    id: "extract",
+    target: EXTRACT_TARGET,
+    amountAtomic: "5000",
+    transaction: EXTRACT_TX,
+    asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    payer: "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b",
+    payee: "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+    state: "paid_response_received",
+    signedReceiptVerified: true,
+    receiptTransactionBound: true,
+    chainTransferVerified: true,
+    matchingTransfers: 1,
+    additionalSignedTransports: 0,
+    finalized: false,
+    ...overrides.chain,
+  };
+  if (!overrides.omitPaid) writeFileSync(path.join(parent, "EXTRACT-PAID-R1-ORIGINAL.json"), JSON.stringify(paid));
+  if (!overrides.omitChain) {
+    const folder = path.join(parent, "extract-20261211t1557-r1");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "CHAIN-AND-DELIVERY-RECEIVED.json"), JSON.stringify(chain));
+  }
+}
+
+function seedAuthoritative(dir, layout = "pair") {
+  ALREADY_PAID.forEach((row, index) => {
+    if (row.id === "extract") return;
+    seedPaid(dir, row.directory, settledRecord(row, index));
+  });
   const acxiom = path.join(dir, "careers-board");
   mkdirSync(acxiom, { recursive: true });
   const originals = path.join(repo, "bazaar-received-proof", "originals");
   copyFileSync(path.join(originals, "PAID-ORIGINAL.json"), path.join(acxiom, "PAID-ORIGINAL.json"));
   copyFileSync(path.join(originals, "SIGNED-TRANSPORT-ADMISSION.json"), path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"));
+  const parent = path.dirname(dir);
+  if (layout === "pair" || layout === "duplicate") writeExtractPair(parent);
+  if (layout === "mismatch") writeExtractPair(parent, { chain: { transaction: `0x${"ab".repeat(32)}` } });
+  if (layout === "transfers") writeExtractPair(parent, { chain: { matchingTransfers: 2 } });
+  if (layout === "finalized") writeExtractPair(parent, { chain: { finalized: true } });
+  if (layout === "paid-only") writeExtractPair(parent, { omitChain: true });
+  if (layout === "chain-only") writeExtractPair(parent, { omitPaid: true });
+  if (layout === "synthetic" || layout === "duplicate") seedPaid(dir, "extract", settledRecord(ALREADY_PAID[0], 0));
 }
 
 function seedPaid(dir, folder, record) {
@@ -223,10 +313,12 @@ function seedPaid(dir, folder, record) {
 
 function run(args, extra = {}) {
   const id = ++serial;
-  const round = extra.round || path.join(root, `round-${id}`);
-  if (!extra.round) {
+  let round = extra.round;
+  if (!round) {
+    const parent = path.join(root, `case-${id}`);
+    round = path.join(parent, "approved-round-20261211");
     mkdirSync(round, { recursive: true });
-    if (!extra.skipSettled) seedAuthoritative(round);
+    if (!extra.skipSettled) seedAuthoritative(round, extra.layout || "pair");
   }
   if (extra.seed) extra.seed(round);
   const trace = path.join(root, `trace-${id}`);
@@ -237,10 +329,13 @@ function run(args, extra = {}) {
     BAZAAR_ROUND_DIR: round,
     BAZAAR_ROUND_COMMON: path.join(root, "round.mjs"),
     BAZAAR_OWNER_CANARY: path.join(root, "canary.mjs"),
-    BAZAAR_PROVIDER: path.join(root, "provider.mjs"),
     BAZAAR_HTTP: path.join(root, "http.mjs"),
     BAZAAR_ADMISSION: extra.admission || admit(),
     POLICY_FILE: extra.policy || b064File,
+    QUOTE_AMOUNT: extra.quoteAmount || ROW_AMOUNTS[args[1]] || "50000",
+    QUOTE_PAYTO: extra.payTo || "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+    FACILITATOR: extra.facilitator || "cdp",
+    DEPLOY_STATUS: extra.deployStatus || "SUCCESS",
     LIVE_SOURCE: extra.liveSource || admissionBase.source,
     LIVE_DEPLOYMENT: extra.liveDeployment || admissionBase.deployment,
     QUOTE_MODE: extra.quote || "fit",
@@ -250,6 +345,10 @@ function run(args, extra = {}) {
     WALLET_FILE: wallet,
   };
   if (extra.adoption) env.BAZAAR_ADOPTION_RECEIPT = extra.adoption;
+  if (extra.shipped) {
+    env.BAZAAR_RAILWAY_EXEC = path.join(root, "railway-exec.mjs");
+    env.BAZAAR_QUOTE_HTTP = path.join(root, "quote-http.mjs");
+  } else env.BAZAAR_PROVIDER = path.join(root, "provider.mjs");
   const result = spawnSync(process.execPath, [route, ...args], { env, encoding: "utf8" });
   const traceBody = readFileSync(trace, "utf8");
   logs.push([`# ${extra.label || args.join(" ")}`, `$ node remaining-route.mjs ${args.join(" ")}`, `exit ${result.status}`, result.stdout.trim(), result.stderr.trim(), `trace\n${traceBody.trim()}`].filter((line) => line !== "").join("\n"));
@@ -290,6 +389,11 @@ test("the caller source reaches runOwnerCanary and does not decide adoption", ()
   assert.equal(source.includes("candidateAdopted"), false);
   assert.equal(source.includes("execFile"), false);
   assert.equal(source.includes(MAIN_BINDINGS.ownerCanary), true);
+  assert.equal(source.includes(MAIN_BINDINGS.providerModule), true);
+  const providerSource = readFileSync(path.join(here, "gateway-provider.mjs"), "utf8");
+  assert.equal(providerSource.includes("39cd108e-7036-40cd-97a7-8a86efa1cfd0"), true);
+  assert.equal(providerSource.includes("008468c8-3ff3-437c-b95d-6fb18e71fa5f"), false);
+  assert.equal(providerSource.includes("9a8d817f1176d484233b77d03cd8e89362957b1f"), false);
   assert.equal(admissionBase.candidateAdopted, undefined);
   assert.equal(admissionBase.source, "466ac64292578ebd0922567db88820bf1ef8a14d");
   assert.equal(admissionBase.deployment, "3d3f0e18-f6e7-4181-b3e9-af230b46d8c5");
@@ -546,6 +650,74 @@ export function balance() { return { usdcAtomic: process.env.BALANCE_AFTER }; }
   assert.equal(JSON.parse(old.stderr).code, "original_payment_binding");
   assert.equal(sha256(readFileSync(path.join(acxiom, "PAID-ORIGINAL.json"))), acxiomPaid);
   assert.equal(existsSync(path.join(acxiom, "RECONCILED-RECEIVED.json")), false);
+});
+
+test("the two receipt layouts join extract once and reject fixture failures", () => {
+  const joined = run(["preflight", "opportunity-preflight"], { label: "POSITIVE two-layout join" });
+  assert.equal(joined.status, 0, joined.stderr);
+  const body = JSON.parse(joined.stdout);
+  assert.equal(body.alreadyPaidAtomic, "575000");
+  assert.equal(body.remainingPaidAtomic, "0");
+  assert.equal(body.roundMaximumAtomic, "680000");
+  const chainPath = path.join(joined.round, "..", "extract-20261211t1557-r1", "CHAIN-AND-DELIVERY-RECEIVED.json");
+  const chain = JSON.parse(readFileSync(chainPath, "utf8"));
+  assert.equal(chain.finalized, false);
+  assert.equal(existsSync(path.join(joined.round, "extract", "PAID-ORIGINAL.json")), false);
+  const synthetic = run(["preflight", "opportunity-preflight"], { label: "FAILURE synthetic sixth subdirectory", layout: "synthetic" });
+  assert.equal(code(synthetic), "already_paid_join");
+  const five = run(["preflight", "opportunity-preflight"], { label: "FAILURE five settled rows", layout: "five" });
+  assert.equal(code(five), "already_paid_join");
+  for (const [layout, expected] of [["paid-only", "extract_proof_missing"], ["chain-only", "extract_proof_missing"], ["mismatch", "extract_id_mismatch"], ["transfers", "duplicate_transfer"], ["duplicate", "duplicate_transfer"], ["finalized", "extract_snapshot_finality"]]) {
+    const result = run(["preflight", "careers-board-liveramp"], { label: `FAILURE extract ${layout}`, layout });
+    assert.equal(result.status, 1, layout);
+    assert.equal(code(result), expected, result.stderr);
+    assert.equal(result.trace.includes("provider-deployment"), false);
+  }
+  const cold = run(["preflight", "opportunity-preflight"], { label: "FAILURE extract finality", scenario: "nofinality" });
+  assert.equal(code(cold), "extract_not_final");
+  const preserved = JSON.parse(readFileSync(chainPath, "utf8"));
+  assert.equal(preserved.finalized, false);
+});
+
+test("the shipped provider stubs command and quote boundaries", () => {
+  const providerSource = readFileSync(path.join(here, "gateway-provider.mjs"), "utf8");
+  assert.equal(providerSource.includes("console.log"), false);
+  const ok = run(["preflight", "agent-discoverability-audit"], { label: "POSITIVE shipped provider", shipped: true });
+  assert.equal(ok.status, 0, ok.stderr);
+  const okBody = JSON.parse(ok.stdout);
+  assert.equal(okBody.alreadyPaidAtomic, "575000");
+  assert.equal(okBody.remainingPaidAtomic, "0");
+  assert.equal(okBody.roundMaximumAtomic, "680000");
+  assert.equal(ok.trace.includes("railway-deployment"), true);
+  assert.equal(ok.trace.includes("railway-variable"), true);
+  assert.equal(ok.trace.includes("quote-http"), true);
+  assert.equal(ok.trace.includes("canary-preflight"), true);
+  assert.equal(ok.stdout.includes("injected-transport-token-not-a-key"), false);
+  const latest = run(["preflight", "careers-board-liveramp"], { label: "POSITIVE latest successful deploy", shipped: true, deployStatus: "FAILED" });
+  assert.equal(latest.status, 0, latest.stderr);
+  assert.equal(JSON.parse(latest.stdout).alreadyPaidAtomic, "575000");
+  const drift = run(["preflight", "agent-discoverability-audit"], { label: "FAILURE deployment drift", shipped: true, liveDeployment: "008468c8-3ff3-437c-b95d-6fb18e71fa5f" });
+  assert.equal(code(drift), "deployment_changed");
+  const facilitator = run(["preflight", "agent-discoverability-audit"], { label: "FAILURE facilitator drift", shipped: true, facilitator: "other" });
+  assert.equal(code(facilitator), "configured_facilitator");
+  assert.equal(facilitator.trace.includes("canary-preflight"), false);
+  const recipient = run(["preflight", "agent-discoverability-audit"], { label: "FAILURE incorrect recipient", shipped: true, payTo: "0x0000000000000000000000000000000000000001" });
+  assert.equal(code(recipient), "quote_recipient");
+  const terms = run(["preflight", "agent-discoverability-audit"], { label: "FAILURE changed payment terms", shipped: true, quoteAmount: "1" });
+  assert.equal(code(terms), "quote_price");
+  const prepared = run(["preflight", "opportunity-preflight"], { label: "TIMEOUT setup", shipped: true });
+  const timed = run(["execute", "opportunity-preflight"], { label: "FAILURE timeout after send", shipped: true, canary: "timeout", round: prepared.round });
+  assert.equal(code(timed), "original_operation_unqualified_receive_only");
+  const journal = JSON.parse(readFileSync(path.join(prepared.round, "opportunity-preflight", "PAID-ORIGINAL.json"), "utf8"));
+  assert.equal(journal.automaticReplay, false);
+  assert.equal(journal.signedTransports, 1);
+  assert.equal(journal.state, "receive_original_no_replay");
+  const replay = run(["execute", "opportunity-preflight"], { label: "FAILURE timeout replay", shipped: true, round: prepared.round });
+  assert.equal(code(replay), "prior_unknown_receive_only");
+  assert.equal(replay.trace.includes("railway-deployment"), false);
+  assert.equal(replay.trace.includes("canary-execute"), false);
+  const still = readFileSync(path.join(prepared.round, "opportunity-preflight", "PAID-ORIGINAL.json"), "utf8");
+  assert.equal(still.match(/receive_original_no_replay/g).length, 1);
 });
 
 test("the bare CLI refuses instead of exiting without work", () => {
