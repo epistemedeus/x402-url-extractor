@@ -41,6 +41,7 @@ import { classifyDeclaredAgentDiscoverySource, listDeclaredAgentDiscoverySources
 import { drainJournalObservations, journalObservationStatus, observeContinuationTransmission } from "./commerce-journal-admission.mjs";
 import { readExtractBatchInputRefusalCode } from "./extract-batch.mjs";
 import { MCP_RECOVERY_META, MCP_RECOVERY_TOOL, trackReplaySettlementAttempts } from "./idempotency-replay.mjs";
+import { enterMcpAttribution, recordVerifiedX402Settlement } from "./agentic-attribution-gateway.mjs";
 import { assertPreparedMatchesProjection, projectMcpInventory } from "./mcp-catalog-projection.mjs";
 import { MCP_JSON_RPC_MAX_BYTES, mcpJsonRpcOverlimitBody } from "./mcp-json-rpc-limit.mjs";
 import { MCP_SERVER_INPUT_LIMITS } from "./mcp-tool-input-ceiling.mjs";
@@ -992,6 +993,9 @@ async function prepareMerchantMcp({
   }
   if (typedEnabled) registerOfficialLifecycleHooks(resourceServer);
   resourceServer.onAfterSettle((context) => {
+    recordVerifiedX402Settlement(context?.result);
+  });
+  resourceServer.onAfterSettle((context) => {
     const authority = nativePaymentAuthorityAls.getStore();
     if (authority) { authority.settlement = context?.result; authority.settlementAttempted = true; }
     return undefined;
@@ -1390,7 +1394,8 @@ export async function mountMcp(app, cfg = {}) {
   if (catalogByName.get("page_change")?.free === true && typeof createFreePageChangeObserver === "function") {
     try { freePageChangeObserver = createFreePageChangeObserver(); } catch { /* Optional measurement. */ }
   }
-  app.post("/mcp", parseMcpJson, async (req, res) => {
+  app.post("/mcp", parseMcpJson, (req, res, next) => {
+    enterMcpAttribution(req, res, next, async () => {
     let noteFreePageChange = null;
     if (isJsonRpcObject(req.body) && req.body.jsonrpc === "2.0"
       && Object.hasOwn(req.body, "id") && req.body?.method === "tools/call" && req.body?.params?.name === "page_change"
@@ -1513,6 +1518,7 @@ export async function mountMcp(app, cfg = {}) {
       return;
     }
     await mcpFreePageChangeAls.run(noteFreePageChange, () => mcpHttpRequestAls.run(req, runWithTrial));
+    });
   });
 
   // Stateless server: no standalone GET (SSE) or DELETE (session teardown) support.

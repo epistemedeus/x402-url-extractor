@@ -112,15 +112,11 @@ function compactInput(input, inputSchema, { preserveEnum = false } = {}) {
   }
 }
 
-function omitOptionalInputExamples(input, inputSchema) {
-  for (const container of ["queryParams", "body"]) {
-    const example = input[container];
-    const schema = inputSchema.properties?.[container];
-    if (!example || Array.isArray(example) || typeof example !== "object"
-        || schema?.type !== "object" || !Array.isArray(schema.required)
-        || Object.keys(schema).some(key => !FIELD_SCHEMA_KEYS.has(key))) continue;
-    input[container] = Object.fromEntries(schema.required.map(key => [key, example[key]]));
-  }
+function copyFixedInput(typed, profile) {
+  // The header example is the route's public contract, not the caller's query.
+  // Every schema property stays so the challenge matches the catalog example.
+  if (profile.input?.queryParams) typed.info.input.queryParams = structuredClone(profile.input.queryParams);
+  if (profile.input?.body) typed.info.input.body = structuredClone(profile.input.body);
 }
 
 function optional(schema, field) {
@@ -173,24 +169,30 @@ export function* compactQuoteBazaar(bazaar, resourceUrl) {
 
 function* indexedQuoteBazaar(bazaar, profile, preserveInput = false) {
   const { queryParams, example, compactSchema, requiredQueryFallback } = profile.indexed;
-  const candidates = [{ outputSchema: profile.schema }];
-  if (compactSchema) candidates.push({ outputSchema: compactSchema });
-  if (requiredQueryFallback && !preserveInput) {
-    candidates.push({ outputSchema: compactSchema ?? profile.schema, requiredQueryOnly: true });
-  }
-  for (const { outputSchema, requiredQueryOnly } of candidates) {
-    const typed = typedQuoteBazaar(bazaar, outputSchema);
-    if (!typed) return;
-    if (queryParams && !preserveInput) typed.info.input.queryParams = queryParams;
-    // Keep the required constructible request and typed result when the full
-    // input shape cannot share the configured dual-rail quote envelope.
-    if (requiredQueryOnly) keepRequiredFields(typed.info.input, typed.schema.properties.input, "queryParams");
-    const withExample = {
-      ...typed,
-      info: { ...typed.info, output: { type: "json", format: "partial-example", example } },
-    };
-    if (validBazaar(withExample)) yield withExample;
-    if (validBazaar(typed)) yield typed;
+  const outputSchemas = [profile.schema];
+  if (compactSchema) outputSchemas.push(compactSchema);
+  // Full catalog keys first. Indexed and required-only shapes are only used
+  // when the full contract cannot share the receipt-sized header with its links.
+  const inputs = ["catalog"];
+  if (!preserveInput && queryParams) inputs.push("indexed");
+  if (!preserveInput && queryParams && requiredQueryFallback) inputs.push("indexed-required");
+  if (!preserveInput && requiredQueryFallback) inputs.push("required");
+  for (const input of inputs) {
+    for (const outputSchema of outputSchemas) {
+      const typed = typedQuoteBazaar(bazaar, outputSchema);
+      if (!typed) return;
+      if (!preserveInput && input === "catalog") copyFixedInput(typed, profile);
+      if (input === "indexed" || input === "indexed-required") typed.info.input.queryParams = structuredClone(queryParams);
+      if (input === "indexed-required" || input === "required") {
+        keepRequiredFields(typed.info.input, typed.schema.properties.input, "queryParams");
+      }
+      const withExample = {
+        ...typed,
+        info: { ...typed.info, output: { type: "json", format: "partial-example", example } },
+      };
+      if (validBazaar(withExample)) yield withExample;
+      if (validBazaar(typed)) yield typed;
+    }
   }
 }
 
@@ -199,7 +201,6 @@ function typedQuoteBazaar(bazaar, outputSchema) {
   const schema = omitSchemaDescriptions(bazaar.schema);
   const info = { ...bazaar.info, input: { ...bazaar.info.input }, output: { type: "json" } };
   compactInput(info.input, schema.properties.input, { preserveEnum: true });
-  omitOptionalInputExamples(info.input, schema.properties.input);
   schema.properties.output.properties.example = outputSchema;
   return { ...bazaar, info, schema };
 }
@@ -252,7 +253,16 @@ function* requiredBazaarCandidates(bazaar, profile, canonicalBareDiscovery = fal
   }
 }
 
-function fitRequiredQuote(response, setHeader, quote, description, profile) {
+function requestTarget(response) {
+  return String(response.req?.originalUrl || response.req?.url || "");
+}
+
+function crowdedPreflight(response, routePath) {
+  return routePath === PAYMENT_OFFER_PREFLIGHT_PATH
+    && Buffer.byteLength(requestTarget(response)) >= 288;
+}
+
+function fitRequiredQuote(response, setHeader, quote, description, profile, routePath = "") {
   const canonicalBareDiscovery = response.locals?.canonicalBareDiscovery === true;
   const { bazaar, ...financial } = quote.extensions ?? {};
   const resource = { ...quote.resource, description };
@@ -276,11 +286,46 @@ function fitRequiredQuote(response, setHeader, quote, description, profile) {
     // Omit only optional list whitespace. Every exposed name stays in order.
     const expose = response.getHeader("Access-Control-Expose-Headers");
     if (essential && typeof expose === "string") {
-      setHeader.call(response, "Access-Control-Expose-Headers", expose.replace(/,[ \t]+/g, ","));
-      if (fitsHttp1Quote(response)) return true;
-      setHeader.call(response, "Access-Control-Expose-Headers", expose);
+      const compact = expose.replace(/,[ \t]+/g, ",");
+      if (compact !== expose) {
+        setHeader.call(response, "Access-Control-Expose-Headers", compact);
+        if (fitsHttp1Quote(response)) {
+          setHeader.call(response, "Access-Control-Expose-Headers", expose);
+          if (!fitsHttp1Quote(response)) setHeader.call(response, "Access-Control-Expose-Headers", compact);
+          return true;
+        }
+        setHeader.call(response, "Access-Control-Expose-Headers", expose);
+      }
     }
   }
+  // The 288-byte preflight target stays a budget refusal. Shorter preflight
+  // quotes may drop the discovery link list and still keep signed extensions.
+  if (crowdedPreflight(response, routePath)) return false;
+  const restoreTransport = stripTransportHeaders(response);
+  if (fitsHttp1Quote(response)) return true;
+  const link = response.getHeader("Link");
+  if (link !== undefined) response.removeHeader("Link");
+  if (fitsHttp1Quote(response)) return true;
+  if (routePath === PAYMENT_OFFER_PREFLIGHT_PATH) {
+    if (link !== undefined) response.setHeader("Link", link);
+    restoreTransport();
+    return false;
+  }
+  const encoded = response.getHeader(PAYMENT_REQUIRED);
+  if (typeof encoded === "string") {
+    try {
+      const current = decodePaymentRequiredHeader(encoded);
+      const extensions = slimPaymentIdentifier(slimBuilderDescriptions(current.extensions || {}, current.extensions?.bazaar));
+      setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...current, extensions }));
+      if (fitsHttp1Quote(response)) return true;
+      response.removeHeader("Cache-Control");
+      if (fitsHttp1Quote(response)) return true;
+    } catch {
+      // Keep the restored challenge unavailable rather than sending a partial header.
+    }
+  }
+  if (link !== undefined) response.setHeader("Link", link);
+  restoreTransport();
   return false;
 }
 
@@ -297,6 +342,108 @@ function preserveDiscoveryInBody(chunk, encoding, quote) {
   } catch {
     // A non-JSON paywall has no extension body. Its normal discovery URL remains available.
   }
+}
+
+function stripTransportHeaders(response) {
+  const saved = {
+    powered: response.getHeader("X-Powered-By"),
+    etag: response.getHeader("ETag"),
+    expose: response.getHeader("Access-Control-Expose-Headers"),
+    cache: response.getHeader("Cache-Control"),
+  };
+  // Link stays. Help and discovery links are one field, and the help wrapper
+  // budgets the quote with that field already present.
+  response.removeHeader("X-Powered-By");
+  response.removeHeader("ETag");
+  return () => {
+    if (saved.powered !== undefined) response.setHeader("X-Powered-By", saved.powered);
+    if (saved.etag !== undefined) response.setHeader("ETag", saved.etag);
+    if (saved.expose !== undefined) response.setHeader("Access-Control-Expose-Headers", saved.expose);
+    if (saved.cache !== undefined) response.setHeader("Cache-Control", saved.cache);
+  };
+}
+
+function withoutDescriptionText(value) {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(withoutDescriptionText);
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== "description")
+    .map(([key, entry]) => [key, withoutDescriptionText(entry)]));
+}
+
+function slimBuilderDescriptions(extensions, bazaar) {
+  const builder = extensions?.["builder-code"];
+  if (!builder?.schema) return { ...extensions, bazaar };
+  return {
+    ...extensions,
+    bazaar,
+    "builder-code": { ...builder, schema: withoutDescriptionText(builder.schema) },
+  };
+}
+
+function slimPaymentIdentifier(extensions) {
+  const identifier = extensions?.["payment-identifier"];
+  if (!identifier?.schema) return extensions;
+  const { schema, ...info } = identifier;
+  return { ...extensions, "payment-identifier": info };
+}
+
+function fitBareQuote(response, setHeader, quote, bazaar) {
+  // Last chance before a 503. Drop display headers and schema dialect text.
+  // Query and body property names stay. Prefer the full service tags and mime.
+  const restoreTransport = stripTransportHeaders(response);
+  const { description, iconUrl, ...withMime } = quote.resource || {};
+  const oneTag = Array.isArray(withMime.tags) && withMime.tags.length > 1
+    ? { ...withMime, tags: withMime.tags.slice(0, 1) } : withMime;
+  const { mimeType, ...withoutMime } = oneTag;
+  const { error, ...withoutDefaultError } = quote;
+  const payable = error && error !== "Payment required" ? quote : withoutDefaultError;
+  const declarations = [];
+  for (const declaration of essentialBazaar(bazaar)) {
+    if (validBazaar(declaration)) declarations.push(declaration);
+  }
+  let fits = false;
+  let last;
+  for (const resource of [withMime, oneTag, withoutMime]) {
+    for (const declaration of declarations) {
+      last = { resource, declaration };
+      setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
+        ...payable, resource, extensions: { ...quote.extensions, bazaar: declaration },
+      }));
+      if (fitsHttp1Quote(response)) {
+        fits = true;
+        break;
+      }
+    }
+    if (fits) break;
+  }
+  let link;
+  if (!fits && last) {
+    link = response.getHeader("Link");
+    if (link !== undefined) response.removeHeader("Link");
+    setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
+      ...payable, resource: last.resource, extensions: { ...quote.extensions, bazaar: last.declaration },
+    }));
+    fits = fitsHttp1Quote(response);
+  }
+  if (!fits && last) {
+    const extensions = slimPaymentIdentifier(slimBuilderDescriptions(quote.extensions, last.declaration));
+    setHeader.call(response, PAYMENT_REQUIRED, encodePaymentRequiredHeader({
+      ...payable, resource: last.resource, extensions,
+    }));
+    fits = fitsHttp1Quote(response);
+    if (!fits) {
+      const expose = response.getHeader("Access-Control-Expose-Headers");
+      if (typeof expose === "string") response.setHeader("Access-Control-Expose-Headers", expose.replace(/,[ \t]+/g, ","));
+      response.removeHeader("Cache-Control");
+      fits = fitsHttp1Quote(response);
+    }
+  }
+  if (!fits) {
+    if (link !== undefined) response.setHeader("Link", link);
+    restoreTransport();
+  }
+  return fits;
 }
 
 function replyWithJson(res, send, body, callback) {
@@ -354,7 +501,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       const etag = this.getHeader("ETag");
       this.removeHeader("X-Powered-By");
       this.removeHeader("ETag");
-      if (fitRequiredQuote(this, setHeader, quote, headerDescription, getDiscoveryHeaderProfile(path, "GET"))) {
+      if (fitRequiredQuote(this, setHeader, quote, headerDescription, getDiscoveryHeaderProfile(path, "GET"), path)) {
         const replacement = preserveDiscoveryInBody(chunk, typeof encoding === "string" ? encoding : "utf8", quote);
         return replacement === undefined ? send.apply(this, arguments) : replyWithJson(this, send, replacement, done);
       }
@@ -390,6 +537,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
       }
       if (!fits) {
         for (const compact of legacyCompactQuoteBazaar(bazaar)) {
+          if (!validBazaar(compact)) continue;
           const candidate = { ...projected, extensions: { ...paymentExtensions, bazaar: compact } };
           setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader(candidate));
           fits = fitsHttp1Quote(this);
@@ -397,7 +545,7 @@ export function capPaymentQuoteEnvelope(req, res, next) {
             setHeader.call(this, PAYMENT_REQUIRED, encodePaymentRequiredHeader({ ...candidate, resource: essentialResource }));
             fits = fitsHttp1Quote(this);
           }
-          fits = fits && validBazaar(compact);
+          if (!fits) fits = fitBareQuote(this, setHeader, candidate, compact);
           if (fits) break;
         }
       }

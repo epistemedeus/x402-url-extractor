@@ -406,6 +406,7 @@ function resolveFetchImpl(fetchImpl) {
 export const EXTRACT_BATCH_DISCOVERY_INPUT = Object.freeze({
   urls: Object.freeze(["https://example.com/"]),
   fields: Object.freeze(["title", "description", "headings"]),
+  textExcerptLimitChars: EXTRACT_TEXT_EXCERPT_CHARS,
 });
 
 export function extractBatchQuote() {

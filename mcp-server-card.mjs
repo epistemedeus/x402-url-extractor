@@ -6,8 +6,11 @@ import { SERVICE_VERSION } from "./service-version.mjs";
 export const GATEWAY_MCP_SERVER_INFO = Object.freeze({ name: "x402-data-gateway", version: SERVICE_VERSION });
 const alias = "/.well-known/mcp.json";
 const serverCard = "/.well-known/mcp/server-card.json";
-const paths = [alias, serverCard];
+const canonicalCard = "/mcp/server-card";
+const aiCatalog = "/.well-known/ai-catalog.json";
+const paths = [alias, serverCard, canonicalCard, aiCatalog];
 const cardMedia = "application/mcp-server-card+json";
+const catalogMedia = "application/ai-catalog+json";
 const allow = "GET, HEAD, OPTIONS";
 
 const registryDocument = { ...registry, version: GATEWAY_MCP_SERVER_INFO.version };
@@ -25,6 +28,22 @@ const cardDocument = {
     ...remote, supportedProtocolVersions: [MODERN_MCP_PROTOCOL, ...SUPPORTED_PROTOCOL_VERSIONS],
   })),
 };
+const remoteUrl = String(registry.remotes[0]?.url || "").replace(/\/$/, "");
+const catalogDocument = {
+  specVersion: "0.9",
+  host: { displayName: "SameDayDesk Agent Gateway" },
+  entries: [{
+    identifier: "urn:air:agents.samedaydesk.com:mcp:x402-data-gateway",
+    type: cardMedia,
+    url: `${remoteUrl}/server-card`,
+  }],
+};
+
+function discoveryDocument(path) {
+  if (path === alias) return { media: "application/json", body: registryDocument };
+  if (path === aiCatalog) return { media: catalogMedia, body: catalogDocument };
+  return { media: cardMedia, body: cardDocument };
+}
 
 export function mountGatewayMcpCards(app) {
   // Keep the Registry manifest and Server Card separate, as on the SDS apex.
@@ -50,8 +69,7 @@ export function mountGatewayMcpCards(app) {
   app.options(paths, (req, res, next) => paths.includes(req.path) ? res.status(204).end() : next());
   app.get(paths, (req, res, next) => {
     if (!paths.includes(req.path)) return next();
-    const isCard = req.path === serverCard;
-    return res.set("Cache-Control", "public, max-age=3600").type(isCard ? cardMedia : "application/json")
-      .json(isCard ? cardDocument : registryDocument);
+    const document = discoveryDocument(req.path);
+    return res.set("Cache-Control", "public, max-age=3600").type(document.media).json(document.body);
   });
 }

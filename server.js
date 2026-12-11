@@ -40,6 +40,7 @@ import { paymentMiddlewareFromHTTPServer } from "@x402/express";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import {
   declareDiscoveryContract,
+  discoveryParityGaps,
   getDiscoveryOutputContract,
   getDiscoveryRequestContract,
   projectDiscoveryRequest,
@@ -371,6 +372,10 @@ import { z } from "zod";
 import { merchantInteger } from "./merchant-zod4-values.mjs";
 import { SERVICE_VERSION } from "./service-version.mjs";
 import { GATEWAY_MCP_SERVER_INFO, mountGatewayMcpCards } from "./mcp-server-card.mjs";
+import { catalogClockSeconds } from "./x402-catalog-clock.mjs";
+import {
+  agenticAttributionMiddleware, attributionErrorHandler, recordVerifiedX402Settlement,
+} from "./agentic-attribution-gateway.mjs";
 import { loadServiceDeploymentPublication } from "./service-deployment-publication.mjs";
 import { SERVICE_DEPLOYMENT_ROUTES } from "./service-deployment-routes.mjs";
 import { validateOpenApiOperationIds } from "./openapi-operation-contract.mjs";
@@ -522,6 +527,9 @@ const resourceServer = new QuoteX402ResourceServer(facilitatorClient).register(
   new ExactEvmScheme()
 );
 registerReplayHttpLifecycle(resourceServer);
+resourceServer.onAfterSettle(({ result }) => {
+  recordVerifiedX402Settlement(result);
+});
 resourceServer.registerExtension(paymentIdentifierResourceServerExtension);
 if (X402_BUILDER_CODE) {
   resourceServer.registerExtension(builderCodeResourceServerExtension);
@@ -636,6 +644,8 @@ app.use((error, req, res, next) => {
   res.set("Cache-Control", "no-store");
   return res.status(400).json({ ok: false, error: "invalid_json", charged: false });
 });
+app.use(agenticAttributionMiddleware);
+app.use(attributionErrorHandler);
 app.get(CAREERS_BOARD_COLD_PATH, function serveCareersBoardColdRecipe(_req, res) {
   res.set("Cache-Control", "public, max-age=300");
   return res.json(careersBoardColdRecipeBody());
@@ -1137,6 +1147,7 @@ assertCdpResourceDescriptionCompatibility(RESOURCES);
 // evaluation handlers still omit this option and use their current clock.
 const WALLET_POLICY_DISCOVERY_CLOCK = Object.freeze({ now: Date.UTC(2026, 9, 1) });
 const WALLET_POLICY_DISCOVERY_INPUT = Object.freeze({
+  schemaVersion: "agent-payment-policy.wallet-policy-observation.v1",
   profileId: "privy-solana-lab",
   provider: "Privy",
   network: "solana:mainnet",
@@ -1152,6 +1163,7 @@ const WALLET_POLICY_CONTRACT = walletPolicyConformanceContract({
   priceAtomicUsdc: priceToAtomic(WALLET_POLICY_CONFORMANCE_PRICE),
 });
 const STATEFUL_WALLET_POLICY_DISCOVERY_INPUT = Object.freeze({
+  schemaVersion: "agent-payment-policy.stateful-wallet-policy-observation.v1",
   profileId: "privy-base-sepolia-stateful-cap",
   provider: "Privy",
   network: "eip155:11155111",
@@ -1352,8 +1364,29 @@ const availablePaymentProtocols = () => [...new Set(RESOURCES.flatMap(
   (resource) => resourceIdentityFor(resource).supportedRails,
 ))];
 
+const discoveryOffersFor = (resource, method) => {
+  const rails = resourceIdentityFor(resource, method).supportedRails;
+  return [
+    ...(rails.includes("mpp") ? [{
+      amount: resource.amount,
+      currency: USDC_ASSET,
+      description: resource.description,
+      intent: "charge",
+      method: "evm",
+    }] : []),
+    {
+      amount: resource.amount,
+      currency: USDC_ASSET,
+      description: resource.description,
+      intent: "exact",
+      method: "x402",
+    },
+  ];
+};
+
 const agentCashPaymentInfoFor = (resource, method) => ({
   operation: resourceIdentityFor(resource, method),
+  offers: discoveryOffersFor(resource, method),
   price: {
     amount: atomicUsdcToDisplay(resource.amount),
     currency: "USD",
@@ -1379,6 +1412,13 @@ const agentCashPaymentInfoFor = (resource, method) => ({
 });
 
 const circleGatewayPaymentInfo = () => ({
+  offers: [{
+    amount: CIRCLE_GATEWAY_RESOURCE.amount,
+    currency: CIRCLE_GATEWAY_RESOURCE.accepts[0].asset,
+    description: CIRCLE_GATEWAY_RESOURCE.description,
+    intent: "exact",
+    method: "x402",
+  }],
   price: {
     amount: atomicUsdcToDisplay(CIRCLE_GATEWAY_RESOURCE.amount),
     currency: "USD",
@@ -1666,7 +1706,7 @@ app.get(["/.well-known/x402", "/.well-known/x402.json", "/x402.json", "/api/x402
   });
   res.json({
     x402Version: 2,
-    lastUpdated: Math.floor(Date.now() / 1000),
+    lastUpdated: catalogClockSeconds(items),
     items,
   });
 });
@@ -3029,7 +3069,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
           ...COMMON_COMMERCE_EXTENSIONS,
           ...declareDiscoveryContract({
             routeKey: "GET /extract",
-            input: { url: "https://example.com" },
+            input: { url: "https://example.com", textExcerptLimitChars: EXTRACT_TEXT_EXCERPT_CHARS },
             inputSchema: {
               type: "object",
               properties: {
@@ -3925,6 +3965,9 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
             input: {
               signature: "3CjY38avdggKZbKfu2BmFYN4MUTiiNX27c8dHzPW79PrAx3huB9Pa6AfwW6sT4biax3y22z8toyLzmjtCc2QGNZn",
               mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              recipient: "11111111111111111111111111111111",
+              amountAtomic: "5000",
+              payer: "So11111111111111111111111111111111111111112",
             },
             inputSchema: {
               type: "object",
@@ -4025,7 +4068,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
           ...declareDiscoveryContract({
             routeKey: `GET ${CAREERS_BOARD_PATH}`,
             quoteOutputFields: { board: true, outcome: true, rows: ["title", "location"] },
-            input: { board: "acxiom" },
+            input: { board: "acxiom", company: "acxiom" },
             inputSchema: {
               type: "object",
               additionalProperties: false,
@@ -4054,6 +4097,10 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
     },
   );
 const x402Paywall = paymentMiddlewareFromHTTPServer(x402HttpServer);
+const discoveryGaps = discoveryParityGaps();
+if (discoveryGaps.length) {
+  throw new Error(`Discovery schema/example parity: ${discoveryGaps.map((gap) => `${gap.routeKey} ${gap.container} schema=${gap.schemaKeys.join(",")} example=${gap.exampleKeys.join(",")}`).join(" | ")}`);
+}
 
 // Optional discovery adapter: removing its directory leaves existing consumers
 // intact. Canonical contracts above also own OpenAPI and the payment metadata.

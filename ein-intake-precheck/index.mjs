@@ -16,7 +16,7 @@ const yesNo = { type: "string", enum: ["yes", "no"] };
 const memberPattern = "^(?:[1-9]|1[0-9]|20)$";
 const validMemberCount = new RegExp(memberPattern);
 const serviceTerms = `EIN-only ${terms.einOnlyCents / 100} USD; formation ${terms.formationBaseCents / 100} USD plus state fee. Snapshot through ${terms.validThrough}.`;
-const exampleInput = { service: "llc-ein-399", formed: "no", hasEin: "no", state: "Wyoming" };
+const exampleInput = { service: "llc-ein-399", formed: "no", hasEin: "no", state: "Tennessee", memberCount: "1" };
 const inputSchema = {
   type: "object",
   required: ["service", "formed", "hasEin"],

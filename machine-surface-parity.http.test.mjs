@@ -435,6 +435,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     const cards = [
       ["/.well-known/mcp.json", "application/json"],
       ["/.well-known/mcp/server-card.json", "application/mcp-server-card+json"],
+      ["/mcp/server-card", "application/mcp-server-card+json"],
     ];
     for (const [route, media] of cards) {
       const headers = { ...qa, accept: media, origin: "https://example.com", host: "untrusted.example" };
