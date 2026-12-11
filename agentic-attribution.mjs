@@ -481,9 +481,21 @@ export function stripeDualMetadata(fields) {
   };
 }
 
+function isAllowlistedAttributionKey(key) {
+  return STRIPE_METADATA_KEY_SET.has(key) || ATTRIBUTION_VALUE_KEYS.has(normalizeForbiddenKey(key));
+}
+
+function assertExistingAttributionMetadata(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
+  for (const [key, value] of Object.entries(metadata)) {
+    if (isAllowlistedAttributionKey(key)) assertSafeAttributionValue(value);
+  }
+}
+
 export function applyStripeCheckoutAttribution(params, fields) {
   const dual = stripeDualMetadata(fields);
   const mode = params && params.mode;
+  assertExistingAttributionMetadata(params && params.metadata);
   const next = {
     ...(params && typeof params === "object" ? params : {}),
     metadata: {
@@ -491,10 +503,13 @@ export function applyStripeCheckoutAttribution(params, fields) {
       ...dual.metadata,
     },
   };
-  const mergeMetadata = (container) => ({
-    ...(container && container.metadata),
-    ...dual.metadata,
-  });
+  const mergeMetadata = (container) => {
+    assertExistingAttributionMetadata(container && container.metadata);
+    return {
+      ...(container && container.metadata),
+      ...dual.metadata,
+    };
+  };
   if (mode === "subscription") {
     return {
       ...next,

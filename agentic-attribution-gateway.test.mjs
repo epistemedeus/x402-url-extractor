@@ -150,7 +150,26 @@ test("directory keys, attribution aliases, and checkout metadata fail closed", (
   for (const value of ["buyer@example.com", "buyer\uFF20example.com", "203.0.113.10", `0x${"ab".repeat(20)}`]) {
     assert.throws(() => applyStripeCheckoutAttribution({ mode: "payment" }, { ...fields, attr_landing: value }),
       (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
+    assert.throws(() => applyStripeCheckoutAttribution({
+      mode: "payment",
+      metadata: { attr_first: value, sds_care_order: "kept" },
+    }, fields), (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
+    assert.throws(() => applyStripeCheckoutAttribution({
+      mode: "payment",
+      payment_intent_data: { metadata: { attr_first: value, finding_id: "kept" } },
+    }, fields), (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
+    assert.throws(() => applyStripeCheckoutAttribution({
+      mode: "payment",
+      invoice_creation: { invoice_data: { metadata: { attr_first: value, invoice_note: "kept" } } },
+    }, fields), (error) => error instanceof AttributionError && error.code === "attribution_value_pii");
   }
+  const session = applyStripeCheckoutAttribution({
+    mode: "payment",
+    metadata: { sds_care_order: "order-9", finding_id: "f-1", attr_first: "landing" },
+  }, fields);
+  assert.equal(session.metadata.sds_care_order, "order-9");
+  assert.equal(session.metadata.finding_id, "f-1");
+  assert.equal(session.metadata.attr_first, "landing");
 
   const checkout = applyStripeCheckoutAttribution({
     mode: "payment",
