@@ -98,6 +98,11 @@ function unusedPort() {
 async function startFakeFacilitator() {
   const calls = [];
   const server = createHttpServer((req, res) => {
+    // Cursor cloud VMs probe every new listener. That scanner is not a facilitator client.
+    if (req.headers["user-agent"] === "cursor-port-probe") {
+      res.writeHead(404).end();
+      return;
+    }
     if (req.method === "GET" && req.url === "/supported") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({

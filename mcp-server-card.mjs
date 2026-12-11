@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import registry from "./server.json" with { type: "json" };
 import { MODERN_MCP_PROTOCOL } from "./mcp-funnel.mjs";
+import { COMPACT_MCP_PUBLIC_URL, COMPACT_TOOL_NAMES } from "./mcp-compact.mjs";
 import { SERVICE_VERSION } from "./service-version.mjs";
 
 export const GATEWAY_MCP_SERVER_INFO = Object.freeze({ name: "x402-data-gateway", version: SERVICE_VERSION });
@@ -15,19 +16,31 @@ const catalogMedia = "application/ai-catalog+json";
 const allow = "GET, HEAD, OPTIONS";
 
 const registryDocument = { ...registry, version: GATEWAY_MCP_SERVER_INFO.version };
+const protocolVersions = [MODERN_MCP_PROTOCOL, ...SUPPORTED_PROTOCOL_VERSIONS];
+const compactMcpMeta = {
+  url: COMPACT_MCP_PUBLIC_URL,
+  transport: "streamable-http",
+  method: "POST",
+  tools: [...COMPACT_TOOL_NAMES],
+};
 const cardDocument = {
   $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
   // The card requires a qualified ID; legacy MCP clients keep the short
   // initialize name. Publish the relationship for discovery consumers.
+  // remotes[0] stays the existing tool menu. The compact remote is the 3-tool menu.
   name: registry.name,
   version: GATEWAY_MCP_SERVER_INFO.version,
   title: "SameDayDesk Gateway",
   description: registry.description,
   websiteUrl: registry.websiteUrl,
-  _meta: { "com.samedaydesk/runtime-server-info": GATEWAY_MCP_SERVER_INFO },
-  remotes: registry.remotes.map(remote => ({
-    ...remote, supportedProtocolVersions: [MODERN_MCP_PROTOCOL, ...SUPPORTED_PROTOCOL_VERSIONS],
-  })),
+  _meta: {
+    "com.samedaydesk/runtime-server-info": GATEWAY_MCP_SERVER_INFO,
+    "com.samedaydesk/compact-mcp": compactMcpMeta,
+  },
+  remotes: [
+    ...registry.remotes.map(remote => ({ ...remote, supportedProtocolVersions: protocolVersions })),
+    { type: "streamable-http", url: COMPACT_MCP_PUBLIC_URL, supportedProtocolVersions: protocolVersions },
+  ],
 };
 const remoteUrl = String(registry.remotes[0]?.url || "").replace(/\/$/, "");
 const catalogEntries = [{
@@ -49,6 +62,7 @@ export function publishGatewayPricedRoutes(routes) {
   cardDocument._meta = {
     ...cardDocument._meta,
     "com.samedaydesk/priced-routes": pricedRoutes,
+    "com.samedaydesk/compact-mcp": compactMcpMeta,
   };
 }
 

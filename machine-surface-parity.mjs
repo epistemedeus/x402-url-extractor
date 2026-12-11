@@ -123,6 +123,7 @@ export function renderLlmsTxt({
   sellerAuditSampleUrl = null,
   freePageCompare = false,
   keylessTrial = "",
+  compactMcpUrl = "",
 } = {}) {
   if (!origin || !facilitator || !payTo) fail("origin, facilitator, and payTo are required");
   if (!Array.isArray(actions) || actions.length === 0) fail("actions are required");
@@ -168,7 +169,7 @@ ${alternate ? "4. The Circle Gateway route advertises GatewayWalletBatched x402 
 
 ## Discovery
 ${extractionTrialDiscovery ? `- Walletless extraction trial contract (current availability, request and limits): ${extractionTrialDiscovery}\n` : ""}${apiCatalogUrl ? `- [API catalog](${apiCatalogUrl}): Canonical registry of machine interfaces.\n` : ""}- [OpenAPI](${publicOrigin}/openapi.json): Request parameters and response schemas.
-${sellerAuditSampleUrl ? `- [Seller integrity audit example result](${sellerAuditSampleUrl}): Free synthetic JSON. This read does not run an audit or require payment.\n` : ""}- x402 manifest: ${publicOrigin}/.well-known/x402
+${compactMcpUrl ? `- [Compact MCP](${compactMcpUrl}): POST /mcp/compact exposes search_endpoints, describe_endpoint, and call_endpoint. Empty search lists read, extract, and enrich with live USDC prices, keyless /try routes, and the $5 pack at /credits/pack-100. call_endpoint stays on this gateway, does not follow redirects, and does not sign or spend.\n` : ""}${sellerAuditSampleUrl ? `- [Seller integrity audit example result](${sellerAuditSampleUrl}): Free synthetic JSON. This read does not run an audit or require payment.\n` : ""}- x402 manifest: ${publicOrigin}/.well-known/x402
 - Skill contract: ${publicOrigin}/skill.md
 - Agent skills index: ${publicOrigin}/.well-known/skills/index.json
 - Action catalog: ${publicOrigin}/api/actions
