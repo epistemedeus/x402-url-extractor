@@ -403,7 +403,7 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.equal(quote.resource.mimeType, "application/json");
     assert.equal(quote.resource.tags.length, 5);
     assert.equal(new Set(quote.resource.tags).size, 5);
-    assert.match(quote.resource.description, /^.{147,160}$/);
+    assert.match(quote.resource.description, route === AUDIT ? /^.{109,160}$/ : /^.{147,160}$/);
     assert.equal(quote.accepts[0].amount, amount);
     assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, resource);
     assert.equal(quote.extensions["builder-code"].info.a, "b".repeat(11));

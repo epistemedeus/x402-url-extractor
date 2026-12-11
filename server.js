@@ -438,7 +438,7 @@ import {
 import { loadServiceDeploymentPublication } from "./service-deployment-publication.mjs";
 import { SERVICE_DEPLOYMENT_ROUTES } from "./service-deployment-routes.mjs";
 import { validateOpenApiOperationIds } from "./openapi-operation-contract.mjs";
-import { createExactUsdcAcceptsFor, usdcTermsForNetwork } from "./x402-payment-terms.mjs";
+import { createExactUsdcAcceptsFor, usdcTermsForNetwork, withBaseMainnetUsdcDecimals } from "./x402-payment-terms.mjs";
 
 // ---------------------------------------------------------------------------
 // 1. CONFIG (all via env so we change facilitator/network with zero code edits)
@@ -3295,7 +3295,7 @@ function declareOpportunityPreflightContract(routeKey) {
 // x402 credentials. A settled MPP credential bypasses only the duplicate gate.
 const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
     resourceServer,
-    {
+    withBaseMainnetUsdcDecimals({
       [`GET ${CREDIT_PACK_PATH}`]: {
         ...bazaarResourceMetadataFor(CREDIT_PACK_PATH),
         accepts: [{ scheme: "exact", price: CREDIT_PACK_PRICE_USD, network: NETWORK, payTo: PAY_TO }],
@@ -4406,7 +4406,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
         extensions: COMMON_COMMERCE_EXTENSIONS,
       }) : {}),
       ...(einPrecheck ? { [`GET ${EIN_PRECHECK_PATH}`]: einPrecheck.paywall } : {}),
-    },
+    }),
   );
 const x402Paywall = paymentMiddlewareFromHTTPServer(x402HttpServer);
 const discoveryGaps = discoveryParityGaps();
