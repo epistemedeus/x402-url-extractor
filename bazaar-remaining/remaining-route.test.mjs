@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import {
+  ALREADY_PAID,
+  ALREADY_PAID_ATOMIC,
   B064_POLICY,
   CANDIDATE_POLICY,
   HISTORICAL_CAREERS,
+  MAIN_BINDINGS,
   countReceipts,
   paidBeforeOriginal,
 } from "./remaining-route.mjs";
+import { receiveDirectory } from "./receive-approved.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
@@ -184,6 +188,34 @@ function paidReceipt(id, tx, amount) {
   };
 }
 
+function settledRecord(row, index) {
+  const tx = index === 0
+    ? "0x0b1381924e46a1f30cf7966930813db50eebd340b2ac66681bee3a4e309dd090"
+    : `0x${(index + 1).toString(16).padStart(64, "0")}`;
+  return {
+    at: "2026-12-11T16:00:00.000Z",
+    purpose: `bazaar-${row.id}-20261211-v1`,
+    id: row.id,
+    target: row.resource,
+    amountAtomic: row.amountAtomic,
+    result: { state: "paid_response_received", transaction: tx, httpStatus: 200 },
+    signedTransports: 1,
+    requests: [{ signed: false, status: 402 }, { signed: true, status: 200 }],
+    signatureStored: false,
+    additionalSignedTransports: 0,
+    indexing: "receive separately; do not pay again",
+  };
+}
+
+function seedAuthoritative(dir) {
+  ALREADY_PAID.forEach((row, index) => seedPaid(dir, row.directory, settledRecord(row, index)));
+  const acxiom = path.join(dir, "careers-board");
+  mkdirSync(acxiom, { recursive: true });
+  const originals = path.join(repo, "bazaar-received-proof", "originals");
+  copyFileSync(path.join(originals, "PAID-ORIGINAL.json"), path.join(acxiom, "PAID-ORIGINAL.json"));
+  copyFileSync(path.join(originals, "SIGNED-TRANSPORT-ADMISSION.json"), path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"));
+}
+
 function seedPaid(dir, folder, record) {
   mkdirSync(path.join(dir, folder), { recursive: true });
   writeFileSync(path.join(dir, folder, "PAID-ORIGINAL.json"), JSON.stringify(record));
@@ -192,7 +224,10 @@ function seedPaid(dir, folder, record) {
 function run(args, extra = {}) {
   const id = ++serial;
   const round = extra.round || path.join(root, `round-${id}`);
-  if (!extra.round) mkdirSync(round, { recursive: true });
+  if (!extra.round) {
+    mkdirSync(round, { recursive: true });
+    if (!extra.skipSettled) seedAuthoritative(round);
+  }
   if (extra.seed) extra.seed(round);
   const trace = path.join(root, `trace-${id}`);
   writeFileSync(trace, "");
@@ -235,6 +270,12 @@ test("receipt identity counts a second transaction and ignores a repeated transa
   const duplicate = paidReceipt("fake-extra", txA, "40000");
   assert.equal(countReceipts([first, extra, duplicate], [join]).paid, 80000n);
   assert.equal(countReceipts([first, duplicate], [join]).paid, 40000n);
+  const historical = JSON.parse(readFileSync(path.join(repo, "bazaar-received-proof", "originals", "PAID-ORIGINAL.json"), "utf8"));
+  const settled = ALREADY_PAID.map((row, index) => settledRecord(row, index));
+  const joined = countReceipts([...settled, historical, first, extra], [join]);
+  assert.equal(joined.alreadyPaid, ALREADY_PAID_ATOMIC);
+  assert.equal(joined.paid, 80000n);
+  assert.equal(joined.settledIds, 6);
   assert.throws(() => paidBeforeOriginal({ ...HISTORICAL_CAREERS, state: "receive_original_no_replay", automaticReplay: false }), /prior_unknown_receive_only/);
   assert.throws(() => countReceipts([{ purpose: "other", target: "https://agents.samedaydesk.com/x", amountAtomic: "1", charged: false, ageSeconds: 9, state: "receive_original_no_replay", automaticReplay: false }], [join]), /prior_unknown_receive_only/);
   assert.throws(() => countReceipts([{ purpose: "other-signed", target: "https://agents.samedaydesk.com/x", amountAtomic: "1", state: "receive_original_no_replay", automaticReplay: false, signedTransports: 1 }], [join]), /prior_unknown_receive_only/);
@@ -247,7 +288,8 @@ test("the caller source reaches runOwnerCanary and does not decide adoption", ()
   assert.equal(source.includes("commitments"), true);
   assert.equal(source.includes("codeState"), true);
   assert.equal(source.includes("candidateAdopted"), false);
-  assert.equal(source.includes("railway"), false);
+  assert.equal(source.includes("execFile"), false);
+  assert.equal(source.includes(MAIN_BINDINGS.ownerCanary), true);
   assert.equal(admissionBase.candidateAdopted, undefined);
   assert.equal(admissionBase.source, "466ac64292578ebd0922567db88820bf1ef8a14d");
   assert.equal(admissionBase.deployment, "3d3f0e18-f6e7-4181-b3e9-af230b46d8c5");
@@ -262,6 +304,9 @@ test("positive preflight and execute use the injected transports once", () => {
   assert.equal(preflightBody.signed, false);
   assert.equal(preflightBody.sent, false);
   assert.equal(preflightBody.walletAccessed, false);
+  assert.equal(preflightBody.alreadyPaidAtomic, "575000");
+  assert.equal(preflightBody.remainingPaidAtomic, "0");
+  assert.equal(preflightBody.roundMaximumAtomic, "680000");
   assert.equal(preflight.trace.includes("canary-preflight"), true);
   assert.equal(preflight.trace.includes("scoped-payer"), false);
   assert.equal(preflight.trace.includes("http"), false);
@@ -391,7 +436,116 @@ test("execute failure stays receive-only and recovery is the other remaining cal
   assert.equal(body.directory, "careers-board-liveramp");
   assert.equal(body.target.includes("board=liveramp"), true);
   assert.equal(body.purpose === HISTORICAL_CAREERS.purpose, false);
+  assert.equal(body.alreadyPaidAtomic, "575000");
   assert.equal(prepared.status, 0);
+});
+
+test("the three remaining calls fit beside the six settled records", () => {
+  const first = run(["preflight", "opportunity-preflight"], { label: "POSITIVE first remaining call" });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(first.stdout).alreadyPaidAtomic, "575000");
+  const discoverability = run(["preflight", "agent-discoverability-audit"], { label: "POSITIVE discoverability beside settled", round: first.round });
+  const liveramp = run(["preflight", "careers-board-liveramp"], { label: "POSITIVE liveramp beside settled", round: first.round });
+  assert.equal(discoverability.status, 0, discoverability.stderr);
+  assert.equal(liveramp.status, 0, liveramp.stderr);
+  assert.equal(JSON.parse(liveramp.stdout).remainingPaidAtomic, "0");
+});
+
+test("Main bindings name the provider, fetch, canary, and admission without reading them", () => {
+  const result = run(["bindings"], { label: "BINDINGS" });
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.equal(body.roundDir.endsWith(MAIN_BINDINGS.roundDir), true);
+  assert.equal(body.roundCommon.endsWith(MAIN_BINDINGS.roundCommon), true);
+  assert.equal(body.ownerCanary.endsWith(MAIN_BINDINGS.ownerCanary), true);
+  assert.equal(body.http, "global fetch");
+  assert.equal(body.provider.command, "/opt/homebrew/bin/railway");
+  assert.equal(body.source, admissionBase.source);
+  assert.equal(body.deployment, admissionBase.deployment);
+  assert.equal(body.credentialRead, false);
+  assert.equal(result.trace.includes("provider-deployment"), false);
+  assert.equal(result.trace.includes("canary-preflight"), false);
+  assert.equal(result.trace.includes("wallet-opened"), false);
+  assert.equal(existsSync(result.wallet), false);
+});
+
+test("Liveramp is received on its own directory and the Acxiom nonce stays put", () => {
+  assert.equal(receiveDirectory("careers-board"), "careers-board");
+  assert.equal(receiveDirectory("careers-board-liveramp"), "careers-board-liveramp");
+  const base = path.join(root, "receive-base");
+  const round = path.join(base, "approved-round-20261211");
+  const acxiom = path.join(round, "careers-board");
+  const liveramp = path.join(round, "careers-board-liveramp");
+  mkdirSync(acxiom, { recursive: true });
+  mkdirSync(liveramp, { recursive: true });
+  const originals = path.join(repo, "bazaar-received-proof", "originals");
+  copyFileSync(path.join(originals, "PAID-ORIGINAL.json"), path.join(acxiom, "PAID-ORIGINAL.json"));
+  copyFileSync(path.join(originals, "SIGNED-TRANSPORT-ADMISSION.json"), path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"));
+  const acxiomPaid = sha256(readFileSync(path.join(acxiom, "PAID-ORIGINAL.json")));
+  const acxiomSigned = sha256(readFileSync(path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json")));
+  const acxiomNonce = JSON.parse(readFileSync(path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"), "utf8")).nonce;
+  const liverampNonce = `0x${"ab".repeat(32)}`;
+  const liverampTx = `0x${"cd".repeat(32)}`;
+  const target = "https://agents.samedaydesk.com/data/careers-board?board=liveramp";
+  writeFileSync(path.join(liveramp, "PAID-ORIGINAL.json"), JSON.stringify({
+    purpose: "bazaar-careers-board-liveramp-20261211-v2", id: "careers-board-liveramp", target, amountAtomic: "5000",
+    result: { state: "paid_response_received", transaction: liverampTx }, signedTransports: 1,
+  }));
+  writeFileSync(path.join(liveramp, "SIGNED-TRANSPORT-ADMISSION.json"), JSON.stringify({ target, amountAtomic: "5000", nonce: liverampNonce }));
+  writeFileSync(path.join(liveramp, "PAID-INTENT.json"), JSON.stringify({ balance: { usdcAtomic: "147000" } }));
+  writeFileSync(path.join(liveramp, "BODY.private.json"), JSON.stringify({ ok: true }));
+  writeFileSync(path.join(root, "keccak.mjs"), `const topics = new Map([
+  ["Transfer(address,address,uint256)", "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"],
+  ["AuthorizationUsed(address,bytes32)", "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5"],
+]);
+export const toBytes = (value) => value;
+export const keccak256 = (value) => { const topic = topics.get(String(value)); if (!topic) throw new Error("topic"); return topic; };
+`);
+  writeFileSync(path.join(root, "receive-round.mjs"), `export const ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+export const pins = { payer: "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b", recipient: "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee" };
+const pad = (value) => "0x" + String(value).slice(2).toLowerCase().padStart(64, "0");
+export function rpc() {
+  const amount = BigInt(process.env.LOG_AMOUNT || "5000").toString(16).padStart(64, "0");
+  return (id) => {
+    if (id === 1) return "0x2105";
+    if (id === 3) return { number: "0x20" };
+    return {
+      status: "0x1", transactionHash: process.env.LOG_TX, blockNumber: "0x10",
+      logs: [
+        { address: ASSET, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", pad(pins.payer), pad(pins.recipient)], data: "0x" + amount },
+        { address: ASSET, topics: ["0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5", pad(pins.payer), process.env.LOG_NONCE], data: "0x" },
+      ],
+    };
+  };
+}
+export function balance() { return { usdcAtomic: process.env.BALANCE_AFTER }; }
+`);
+  const spawnReceive = (id, env) => {
+    const result = spawnSync(process.execPath, [path.join(here, "receive-approved.mjs"), id], {
+      cwd: repo,
+      env: { PATH: "/usr/bin:/bin", BAZAAR_RECEIVE_BASE: base, BAZAAR_ROUND_COMMON: path.join(root, "receive-round.mjs"), BAZAAR_KECCAK: path.join(root, "keccak.mjs"), ...env },
+      encoding: "utf8",
+    });
+    logs.push([`# RECEIVE ${id}`, `$ node receive-approved.mjs ${id}`, `exit ${result.status}`, result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n"));
+    return result;
+  };
+  const received = spawnReceive("careers-board-liveramp", { LOG_TX: liverampTx, LOG_NONCE: liverampNonce, LOG_AMOUNT: "5000", BALANCE_AFTER: "142000" });
+  assert.equal(received.status, 0, received.stderr);
+  const out = JSON.parse(received.stdout);
+  assert.equal(out.id, "careers-board-liveramp");
+  assert.equal(out.directory, "careers-board-liveramp");
+  assert.equal(out.nonce, liverampNonce);
+  assert.equal(out.nonce === acxiomNonce, false);
+  assert.equal(out.signedReceiptVerified, true);
+  assert.equal(out.chainTransferVerified, true);
+  assert.equal(out.authorizationNonceVerified, true);
+  assert.equal(sha256(readFileSync(path.join(acxiom, "PAID-ORIGINAL.json"))), acxiomPaid);
+  assert.equal(sha256(readFileSync(path.join(acxiom, "SIGNED-TRANSPORT-ADMISSION.json"))), acxiomSigned);
+  const old = spawnReceive("careers-board", { LOG_TX: liverampTx, LOG_NONCE: acxiomNonce, LOG_AMOUNT: "5000", BALANCE_AFTER: "142000" });
+  assert.equal(old.status, 1);
+  assert.equal(JSON.parse(old.stderr).code, "original_payment_binding");
+  assert.equal(sha256(readFileSync(path.join(acxiom, "PAID-ORIGINAL.json"))), acxiomPaid);
+  assert.equal(existsSync(path.join(acxiom, "RECONCILED-RECEIVED.json")), false);
 });
 
 test("the bare CLI refuses instead of exiting without work", () => {

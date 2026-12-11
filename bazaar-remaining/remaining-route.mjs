@@ -1,7 +1,7 @@
 /**
  * Main caller for the three remaining calls. Adapted from approved-route.mjs.
  * Tests inject provider, wallet, and HTTP transports. This process does not read a key.
- * receive-approved.mjs stays Main's separate receiver and is not rewritten here.
+ * receive-approved.mjs is the same receiver, with Liveramp on its own directory.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -11,7 +11,22 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const PAY_TO = "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee";
 export const ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const REMAINING_CAP = 105000n;
+export const ALREADY_PAID_ATOMIC = 575000n;
 export const ROUND_CAP = 680000n;
+export const MAIN_BINDINGS = Object.freeze({
+  roundDir: "id/mail-review-20261211/BAZAAR-EXECUTION/approved-round-20261211",
+  roundCommon: "tmp/grand-closeout/reviewed-paths-20261203t2250/PAYER-FINITE-PATTERNS0120/MAIN-CONTROL/ROUND-QA/round-common.mjs",
+  ownerCanary: "id/ae90-root-coordination/root5790-owner-canary-runtime/self-settle-v2.mjs",
+  provider: Object.freeze({
+    command: "/opt/homebrew/bin/railway",
+    args: Object.freeze(["deployment", "list", "--project", "39cd108e-7036-40cd-97a7-8a86efa1cfd0", "--service", "1c51e546-ce5f-4d54-9ff9-ef9603674b01", "--environment", "02b78d43-d0f3-48b0-91ed-a2763ef8d2bd", "--limit", "2", "--json"]),
+    session: "pilot-bazaar-settlement-20261211",
+  }),
+  http: "global fetch",
+  admission: "bazaar-remaining/remaining-admission.json",
+  receiveApproved: "bazaar-remaining/receive-approved.mjs",
+  receiveBase: "id/mail-review-20261211/BAZAAR-EXECUTION",
+});
 export const B064_POLICY = "b064f1366dc8eb87fef26124da6a2b2ad02ebde6143ea186ed62cc6c3dae8791";
 export const CANDIDATE_POLICY = "22a008f60775c1ec08a01c6f0f06d86d3b1a2a9281e3e8e3888dbce6879a8dde";
 const EXTRA_KEYS = new Set(["default", "multipleOf"]);
@@ -26,6 +41,15 @@ export const HISTORICAL_CAREERS = Object.freeze({
   sendSha256: "a6eadb30a437e40c4c8b0f516bbd1b4510d22663381907ffc93b7dd8403547bb",
   resultSha256: "c27e937c31e1d8a8f06a45dfd23a02d980d0505647378ca34726b31b2df145d5",
 });
+
+export const ALREADY_PAID = Object.freeze([
+  Object.freeze({ id: "extract", directory: "extract", amountAtomic: "5000", resource: "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fsamedaydesk.com" }),
+  Object.freeze({ id: "enrich", directory: "enrich", amountAtomic: "50000", resource: "https://agents.samedaydesk.com/enrich?domain=stripe.com" }),
+  Object.freeze({ id: "scan", directory: "scan", amountAtomic: "200000", resource: "https://agents.samedaydesk.com/scan?repo=epistemedeus%2Fx402-url-extractor" }),
+  Object.freeze({ id: "schemaforge", directory: "schemaforge", amountAtomic: "250000", resource: "https://agents.samedaydesk.com/schemaforge?site=https%3A%2F%2Frefineaesthetics.com&vertical=med-spas&city=Austin" }),
+  Object.freeze({ id: "wallet-enrich", directory: "wallet-enrich", amountAtomic: "50000", resource: "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }),
+  Object.freeze({ id: "morpho-position", directory: "morpho-position", amountAtomic: "20000", resource: "https://agents.samedaydesk.com/defi/morpho-position?address=0x4352Cc849b33a936Ad93bB109aFDec1c89653b4f&shocks=-10%2C-20%2C-30" }),
+]);
 
 export const REMAINING_CALLS = Object.freeze([
   Object.freeze({
@@ -108,17 +132,33 @@ export function receiptIdentity(record, knownNoSettlement) {
   check(false, "prior_unknown_receive_only");
 }
 
+function settledRow(record) {
+  return ALREADY_PAID.find((row) => row.id === record?.id && row.amountAtomic === String(record.amountAtomic) && row.resource === record.target);
+}
+
+function remainingRow(record) {
+  return REMAINING_CALLS.find((row) => row.id === record?.id && row.amountAtomic === String(record.amountAtomic) && row.resource === record.target);
+}
+
 export function countReceipts(records, knownNoSettlement) {
-  let paid = 0n;
+  let alreadyPaid = 0n;
+  let remainingPaid = 0n;
+  let extraPaid = 0n;
   const seen = new Set();
+  const settledSeen = new Set();
   for (const record of records || []) {
     const identity = receiptIdentity(record, knownNoSettlement);
     if (identity.kind === "historical_zero" || identity.kind === "closed_unsigned") continue;
     if (seen.has(identity.key)) continue;
     seen.add(identity.key);
-    paid += identity.amountAtomic;
+    const settled = settledRow(record);
+    if (settled && !settledSeen.has(settled.id)) {
+      settledSeen.add(settled.id);
+      alreadyPaid += identity.amountAtomic;
+    } else if (remainingRow(record)) remainingPaid += identity.amountAtomic;
+    else extraPaid += identity.amountAtomic;
   }
-  return { paid, identities: seen.size };
+  return { alreadyPaid, remainingPaid, extraPaid, paid: remainingPaid + extraPaid, identities: seen.size, settledIds: settledSeen.size };
 }
 
 function assertQuote(row, quote) {
@@ -176,12 +216,32 @@ async function loadProvider() {
 
 async function loadHttp() {
   const file = process.env.BAZAAR_HTTP;
-  check(file, "http_unbound");
+  if (!file) return { fetch: globalThis.fetch };
   return import(pathToFileURL(file).href);
 }
 
 function roundDir() {
-  return process.env.BAZAAR_ROUND_DIR;
+  return process.env.BAZAAR_ROUND_DIR || path.join(process.cwd(), MAIN_BINDINGS.roundDir);
+}
+
+function commandBindings(admission) {
+  const root = process.cwd();
+  return {
+    roundDir: path.join(root, MAIN_BINDINGS.roundDir),
+    roundCommon: path.join(root, MAIN_BINDINGS.roundCommon),
+    ownerCanary: path.join(root, MAIN_BINDINGS.ownerCanary),
+    provider: MAIN_BINDINGS.provider,
+    http: MAIN_BINDINGS.http,
+    admission: path.join(root, MAIN_BINDINGS.admission),
+    source: admission.source,
+    deployment: admission.deployment,
+    adoptedPolicySha256: admission.adoptedPolicySha256,
+    alreadyPaidAtomic: admission.alreadyPaidAtomic,
+    remainingAtomic: admission.remainingAtomic,
+    receiveApproved: path.join(root, MAIN_BINDINGS.receiveApproved),
+    receiveBase: path.join(root, MAIN_BINDINGS.receiveBase),
+    credentialRead: false,
+  };
 }
 
 function saveNew(file, value) {
@@ -190,18 +250,29 @@ function saveNew(file, value) {
 
 export async function main(argv = process.argv.slice(2)) {
   const [mode, id, ...rest] = argv;
+  if (mode === "bindings" && !id && !rest.length) {
+    const admission = loadAdmission();
+    const out = commandBindings(admission);
+    console.log(JSON.stringify(out));
+    return out;
+  }
   check(["preflight", "execute"].includes(mode) && !rest.length, "arguments");
   const row = REMAINING_CALLS.find((item) => item.id === id);
   check(row, "not_remaining_call");
   check(row.purpose !== HISTORICAL_CAREERS.purpose && row.directory !== HISTORICAL_CAREERS.directory, "historical_operation_reused");
   check(REMAINING_CALLS.reduce((sum, item) => sum + BigInt(item.amountAtomic), 0n) === REMAINING_CAP, "remaining_cap_changed");
+  check(ALREADY_PAID.reduce((sum, item) => sum + BigInt(item.amountAtomic), 0n) === ALREADY_PAID_ATOMIC, "already_paid_join");
+  check(ALREADY_PAID_ATOMIC + REMAINING_CAP === ROUND_CAP, "remaining_cap_changed");
   const dir = path.join(roundDir(), row.directory);
   const pre = path.join(roundDir(), `UNSIGNED-${id}.json`);
   const round = await loadRound();
   const commitments = round.commitments();
   check((commitments.unresolved || []).length === 0, "unresolved_owner_attempt_receive_before_any_new_send");
   const counted = countReceipts(loadReceipts(roundDir()), commitments.knownNoSettlement);
-  check(counted.paid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");
+  check(counted.alreadyPaid === ALREADY_PAID_ATOMIC && counted.settledIds === ALREADY_PAID.length, "already_paid_join");
+  const openPaid = counted.remainingPaid + counted.extraPaid;
+  check(openPaid + BigInt(row.amountAtomic) <= REMAINING_CAP, "round_ceiling");
+  check(counted.alreadyPaid + openPaid + BigInt(row.amountAtomic) <= ROUND_CAP, "round_ceiling");
   check(!existsSync(dir), "original_operation_receive_only");
   const provider = await loadProvider();
   const deployment = await provider.readDeployment();
@@ -237,7 +308,10 @@ export async function main(argv = process.argv.slice(2)) {
     check(result.preflightVerified === true && result.walletAccessed === false && result.paymentSigned === false && result.paymentSent === false, "preflight_boundary");
     mkdirSync(roundDir(), { recursive: true, mode: 0o700 });
     saveNew(pre, { at: new Date().toISOString(), id, purpose: row.purpose, target: row.resource, amountAtomic: row.amountAtomic, source: admission.source, deployment: admission.deployment, ...result });
-    const out = { id, purpose: row.purpose, directory: row.directory, target: row.resource, ...result, signed: false, sent: false };
+    const out = {
+      id, purpose: row.purpose, directory: row.directory, target: row.resource, ...result, signed: false, sent: false,
+      alreadyPaidAtomic: counted.alreadyPaid.toString(), remainingPaidAtomic: openPaid.toString(), roundMaximumAtomic: ROUND_CAP.toString(),
+    };
     console.log(JSON.stringify(out));
     return out;
   }
@@ -251,7 +325,7 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   saveNew(path.join(dir, "PAID-INTENT.json"), {
     at: new Date().toISOString(), purpose: row.purpose, id, target: row.resource, amountAtomic: row.amountAtomic,
-    paidBeforeAtomic: counted.paid.toString(), balance: funds, source: admission.source, deployment: admission.deployment,
+    paidBeforeAtomic: openPaid.toString(), alreadyPaidAtomic: counted.alreadyPaid.toString(), roundMaximumAtomic: ROUND_CAP.toString(), balance: funds, source: admission.source, deployment: admission.deployment,
     payer: payerScope.safe, maximumSignedTransports: 1, automaticReplay: false,
   });
   let signed = 0;
