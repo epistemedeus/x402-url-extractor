@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "samedaydesk.owner-canary-attempt.v1",
+  "purposeId": "bazaar-careers-board-20261211-v1",
+  "state": "attempt_started",
+  "startedAt": "2026-12-11T16:15:44.253Z",
+  "target": "https://agents.samedaydesk.com/data/careers-board?board=acxiom",
+  "network": "eip155:8453",
+  "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "amountAtomic": "5000",
+  "recipient": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+  "challengeDigest": "d35c4bc7483291e15518f0cb7f9f9b3d05707ad3aded0737a69b90fa54f59532"
+}

@@ -1,0 +1,14 @@
+{
+  "at": "2026-12-11T16:15:44.276Z",
+  "purpose": "bazaar-careers-board-20261211-v1",
+  "target": "https://agents.samedaydesk.com/data/careers-board?board=acxiom",
+  "payer": "0x6e031d550e5d2ee9b2ee3518ac823000f4c2b54b",
+  "payee": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+  "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "network": "eip155:8453",
+  "amountAtomic": "5000",
+  "nonce": "0x27f8a7970befc7f970b3a68092b9c01b611cfda424cefb3d240f41de7b2e5e97",
+  "validBefore": "1797006044",
+  "signatureStored": false,
+  "ordinal": 1
+}

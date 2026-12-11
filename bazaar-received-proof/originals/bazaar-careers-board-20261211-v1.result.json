@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "samedaydesk.owner-canary-result.v1",
+  "purposeId": "bazaar-careers-board-20261211-v1",
+  "attemptSha256": "f7be43e6eb96151cf49a18aca441893875d51b9ecbdd5c7c371353a627b9f491",
+  "state": "settlement_unknown",
+  "httpStatus": 503,
+  "bodySha256": "59897f8c2b56f502b43267f4ba83f130a68de2877370a8c33ecf15a53d016d82",
+  "recordedAt": "2026-12-11T16:15:44.609Z"
+}

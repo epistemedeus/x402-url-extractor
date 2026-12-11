@@ -1,34 +1,46 @@
 TAP version 13
-# Subtest: positive received proof is receive-only and unlocks only the two reviewed calls
-ok 1 - positive received proof is receive-only and unlocks only the two reviewed calls
+# Subtest: age alone and charged false alone stay refused
+ok 1 - age alone and charged false alone stay refused
   ---
-  duration_ms: 3.020721
+  duration_ms: 2.767093
   type: 'test'
   ...
-# Subtest: age alone, charged false alone, and a changed nonce, hash, chain, use, or pre-expiry block stay refused
-ok 2 - age alone, charged false alone, and a changed nonce, hash, chain, use, or pre-expiry block stay refused
+# Subtest: a changed nonce, hash, or chain stays refused
+ok 2 - a changed nonce, hash, or chain stays refused
   ---
-  duration_ms: 3.058942
+  duration_ms: 0.951459
   type: 'test'
   ...
-# Subtest: recovery replays the original proof after a refused mutation
-ok 3 - recovery replays the original proof after a refused mutation
+# Subtest: a used authorization or a pre-expiry block stays refused
+ok 3 - a used authorization or a pre-expiry block stays refused
   ---
-  duration_ms: 0.702682
+  duration_ms: 0.699872
   type: 'test'
   ...
-# Subtest: normal reader replay after adoption keeps the original journals and the same receive-only result
-ok 4 - normal reader replay after adoption keeps the original journals and the same receive-only result
+# Subtest: commitments returns only the historical known_no_settlement join
+ok 4 - commitments returns only the historical known_no_settlement join
   ---
-  duration_ms: 1.512924
+  duration_ms: 14.415224
   type: 'test'
   ...
-1..4
-# tests 4
+# Subtest: another signed unknown attempt stays blocked
+ok 5 - another signed unknown attempt stays blocked
+  ---
+  duration_ms: 13.408166
+  type: 'test'
+  ...
+# Subtest: recovery restores the original proof and commitments joins it again
+ok 6 - recovery restores the original proof and commitments joins it again
+  ---
+  duration_ms: 20.105241
+  type: 'test'
+  ...
+1..6
+# tests 6
 # suites 0
-# pass 4
+# pass 6
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 59.612587
+# duration_ms 114.127979
