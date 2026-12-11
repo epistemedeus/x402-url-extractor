@@ -53,7 +53,7 @@ test('native table escaping retains code, entity Unicode, line breaks, links and
 
 test('no-table HTML, ordinary text and Markdown keep baseline bytes', async () => {
   for (const [html, expected] of [
-    ['<html><head><title>T</title></head><body><h1>Hello &amp; all</h1><p>words <code>x</code></p><ul><li>A</li><li>B</li></ul><a href="/next">next</a></body></html>', '# Hello & all\n\nwords x\n\n- A\n- B [next](/next)'],
+    ['<html><head><title>T</title></head><body><h1>Hello &amp; all</h1><p>words <code>x</code></p><ul><li>A</li><li>B</li></ul><a href="/next">next</a></body></html>', '## Hello & all\n\nwords `x`\n\n- A\n- B\n[next](https://matrix.example/next)'],
     ['# Title\n\n| a | b |\n| --- | --- |\n| c | |\n\n`x` &amp; y', '# Title\n\n| a | b |\n| --- | --- |\n| c | |\n\n`x` & y'],
     ['plain text\n  next line', 'plain text\nnext line'],
     ['<p>before</p><script>"<table>fake</table>"</script><!--<table>fake</table>--><p>after</p>', 'before\n\nafter'],

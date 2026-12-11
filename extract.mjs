@@ -8,6 +8,7 @@ import { z } from "zod";
 import { merchantInteger } from "./merchant-zod4-values.mjs";
 import { performance } from "node:perf_hooks";
 import { markdownWithTables } from "./markdown-table.mjs";
+import { readCapturedHtml, readerPlainText } from "./lib/hybrid-reader.mjs";
 import {
   EXTRACT_UA,
   EXTRACT_MAX_BODY_BYTES,
@@ -210,7 +211,30 @@ export async function extract(rawUrl, options = {}) {
   const ids = identityUrls(u.href, res);
   const classified = classifyHttpStatus(res.status);
   const excerpt = textExcerpt(html, textExcerptLimitChars);
-  const textTruncated = excerpt.textTruncated || fetched.bodyTruncated;
+  const readerDeadline = performance.now() + resolveExtractTimeoutMs(TIMEOUT_MS);
+  const baseUrl = ids.finalUrl;
+  let text = excerpt.text;
+  let textTruncated = excerpt.textTruncated || fetched.bodyTruncated;
+  try {
+    const chosen = await readCapturedHtml(html, {
+      maxChars: READ_MARKDOWN_MAX_CHARS,
+      baseUrl,
+      htmlBytes: fetched.bytes,
+      deadline: readerDeadline,
+      legacyConvert: (source) => markdownWithTables(source, htmlToMarkdown, {
+        baseUrl,
+        maxChars: READ_MARKDOWN_MAX_CHARS,
+        deadline: readerDeadline,
+      }),
+    });
+    const plain = readerPlainText(chosen.markdown);
+    if (plain) {
+      text = plain.slice(0, textExcerptLimitChars);
+      textTruncated = plain.length > textExcerptLimitChars || fetched.bodyTruncated || Boolean(chosen.truncated || chosen.omitted);
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+  }
 
   return {
     ok: true,
@@ -230,7 +254,7 @@ export async function extract(rawUrl, options = {}) {
     jsonLd: ld,
     headings: headings(html),
     links: links(html, ids.finalUrl),
-    text: excerpt.text,
+    text,
     aiReadiness: {
       hasJsonLd: ld.length > 0,
       hasOpenGraph: Object.keys(og).length > 0,
@@ -339,11 +363,19 @@ export async function readMarkdownWithOptions(rawUrl, { maxChars = READ_MARKDOWN
   const fetched = await fetchWithGuards(u.href, { beforeFetch });
   const { res, html } = fetched;
   const title = clean((html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
-  const converted = markdownWithTables(html, htmlToMarkdown, { baseUrl: res.url, maxChars, deadline });
+  const baseUrl = res.url || u.href;
+  const converted = await readCapturedHtml(html, {
+    maxChars,
+    baseUrl,
+    htmlBytes: fetched.bytes,
+    deadline,
+    legacyConvert: (source) => markdownWithTables(source, htmlToMarkdown, { baseUrl, maxChars, deadline }),
+  });
   if (performance.now() >= deadline) throw new DOMException('This operation was aborted', 'AbortError');
   let md = converted.markdown;
-  const truncated = md.length > maxChars || fetched.bodyTruncated || converted.omitted;
-  if (md.length > maxChars) md = md.slice(0, maxChars);
+  const overCap = md.length > maxChars;
+  const truncated = overCap || fetched.bodyTruncated || Boolean(converted.omitted || converted.truncated);
+  if (overCap) md = md.slice(0, maxChars);
   const ids = identityUrls(u.href, res);
   const classified = classifyHttpStatus(res.status);
   return {
@@ -356,7 +388,9 @@ export async function readMarkdownWithOptions(rawUrl, { maxChars = READ_MARKDOWN
     error: classified.error,
     title,
     markdown: md,
-    wordCount: converted.wordCount ?? md.split(/\s+/).filter(Boolean).length,
+    wordCount: overCap
+      ? md.split(/\s+/).filter(Boolean).length
+      : (converted.wordCount ?? md.split(/\s+/).filter(Boolean).length),
     truncated,
     capture: buildCapture({
       textExcerptLimitChars: null,
