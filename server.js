@@ -96,11 +96,16 @@ import {
   KEYLESS_TRIAL_EXTRACT_PATH,
   KEYLESS_TRIAL_READ_PATH,
   UPGRADE_PACK_HEADER,
+  acceptsMarkdownPrefixJson,
   createKeylessTrialQuota,
   keylessTrialExhaustedBody,
   keylessTrialLlmsSection,
   keylessTrialOpenApiPaths,
+  markdownPrefixPointerHeaders,
+  markdownPrefixUsageDocument,
   parseFreeTrialDailyLimit,
+  parseMarkdownPrefixRequest,
+  renderMarkdownPrefixPage,
   resolvePublicBaseUrl,
   upgradePackUrl,
 } from "./keyless-trial.mjs";
@@ -433,7 +438,7 @@ import {
 import { loadServiceDeploymentPublication } from "./service-deployment-publication.mjs";
 import { SERVICE_DEPLOYMENT_ROUTES } from "./service-deployment-routes.mjs";
 import { validateOpenApiOperationIds } from "./openapi-operation-contract.mjs";
-import { createExactUsdcAcceptsFor, usdcTermsForNetwork } from "./x402-payment-terms.mjs";
+import { createExactUsdcAcceptsFor, usdcTermsForNetwork, withBaseMainnetUsdcDecimals } from "./x402-payment-terms.mjs";
 
 // ---------------------------------------------------------------------------
 // 1. CONFIG (all via env so we change facilitator/network with zero code edits)
@@ -1956,6 +1961,10 @@ app.get("/mcp", (_req, res) => {
   });
 });
 
+app.get("/mcp/budget.json", (req, res, next) => {
+  import("./lib/mcp-budget.mjs").then(({ sendMcpBudget }) => sendMcpBudget(req, res)).catch(next);
+});
+
 // Compact skill contract for agents that probe a domain for a directly usable
 // instruction file before they parse OpenAPI or start an MCP session.
 mountMachineAcquisition(app, { publicUrl: PUBLIC_URL });
@@ -3286,7 +3295,7 @@ function declareOpportunityPreflightContract(routeKey) {
 // x402 credentials. A settled MPP credential bypasses only the duplicate gate.
 const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
     resourceServer,
-    {
+    withBaseMainnetUsdcDecimals({
       [`GET ${CREDIT_PACK_PATH}`]: {
         ...bazaarResourceMetadataFor(CREDIT_PACK_PATH),
         accepts: [{ scheme: "exact", price: CREDIT_PACK_PRICE_USD, network: NETWORK, payTo: PAY_TO }],
@@ -4397,7 +4406,7 @@ const x402HttpServer = new LegacyBodyX402HTTPResourceServer(
         extensions: COMMON_COMMERCE_EXTENSIONS,
       }) : {}),
       ...(einPrecheck ? { [`GET ${EIN_PRECHECK_PATH}`]: einPrecheck.paywall } : {}),
-    },
+    }),
   );
 const x402Paywall = paymentMiddlewareFromHTTPServer(x402HttpServer);
 const discoveryGaps = discoveryParityGaps();
@@ -4685,6 +4694,88 @@ app.get([KEYLESS_TRIAL_READ_PATH, KEYLESS_TRIAL_EXTRACT_PATH], async (req, res) 
   if (!quota.allowed) return res.status(402).json(keylessTrialExhaustedBody(keylessPublicBase));
   if (req.path === KEYLESS_TRIAL_EXTRACT_PATH) return serveExtract(req, res);
   return serveRead(req, res);
+});
+
+function applyMarkdownPrefixPointers(res) {
+  res.set("Cache-Control", "no-store");
+  res.vary("Accept");
+  for (const [name, value] of Object.entries(markdownPrefixPointerHeaders(keylessPublicBase, keylessTrialQuota.limit))) {
+    res.set(name, value);
+  }
+}
+
+function readMarkdownFailure(url, error) {
+  return {
+    ok: false,
+    url,
+    requestedUrl: url,
+    finalUrl: null,
+    status: null,
+    sourceOk: false,
+    error: { code: fetchFailureCode(error), message: String(error?.message || error) },
+    capture: buildCapture({
+      textExcerptLimitChars: null,
+      markdownLimitChars: 40000,
+      bodyBytes: 0,
+      charset: null,
+      charsetSource: "default-utf-8",
+    }),
+  };
+}
+
+function markdownPrefixPublicUrl(candidate) {
+  try {
+    return isPublicHttpUrl(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+function sendMarkdownPrefix(res, body) {
+  res.set("Content-Type", "text/markdown; charset=utf-8");
+  return res.status(200).send(body);
+}
+
+// Same keyless cap, SSRF guard, and reader as /try/read. Before both payment rails.
+app.use(function serveMarkdownPrefix(req, res, next) {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  const parsed = parseMarkdownPrefixRequest(req.originalUrl || req.url || "");
+  if (parsed.kind === "unrelated") return next();
+  if (parsed.kind === "usage") {
+    applyMarkdownPrefixPointers(res);
+    return sendMarkdownPrefix(res, markdownPrefixUsageDocument({
+      origin: keylessPublicBase,
+      limit: keylessTrialQuota.limit,
+    }));
+  }
+  const target = parsed.kind === "target" ? markdownPrefixPublicUrl(parsed.url) : null;
+  if (!target) {
+    applyMarkdownPrefixPointers(res);
+    return unchargedInvalidRequest(res, "url must be a public HTTP or HTTPS URL");
+  }
+  const quota = keylessTrialQuota.take(keylessClientIp(req));
+  applyMarkdownPrefixPointers(res);
+  res.set(FREE_CALLS_LIMIT_HEADER, String(quota.limit));
+  res.set(FREE_CALLS_REMAINING_HEADER, String(quota.remaining));
+  res.set(UPGRADE_PACK_HEADER, keylessUpgradeUrl);
+  if (!quota.allowed) return res.status(402).json(keylessTrialExhaustedBody(keylessPublicBase));
+  readMarkdown(target).then((data) => {
+    if (acceptsMarkdownPrefixJson(req.get("accept"))) return res.status(200).json(data);
+    const source = data.finalUrl || data.requestedUrl || target;
+    return sendMarkdownPrefix(res, renderMarkdownPrefixPage({
+      title: data.title,
+      source,
+      markdown: data.markdown,
+    }));
+  }, (error) => {
+    const data = readMarkdownFailure(target, error);
+    if (acceptsMarkdownPrefixJson(req.get("accept"))) return res.status(200).json(data);
+    return sendMarkdownPrefix(res, renderMarkdownPrefixPage({
+      title: "",
+      source: target,
+      markdown: `Read failed (${data.error.code}): ${data.error.message}`,
+    }));
+  }).catch(next);
 });
 
 app.use((req, res, next) => {

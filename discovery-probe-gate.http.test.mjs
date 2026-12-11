@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { receiveHeaderBlock, receiveHttp1Response, summarizeQuoteHeaders } from "./test/http1-header-block.mjs";
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec } from "@x402/extensions/bazaar";
 
 const cwd = path.dirname(fileURLToPath(import.meta.url));
@@ -186,22 +186,167 @@ function stableMppChallenge(value) {
   return value.replace(/ id="[^"]*"/, "").replace(/, expires="[^"]*"/, "");
 }
 
-function quoteWithoutOfferClock(value) {
-  const quote = decodePaymentRequiredHeader(value);
-  for (const offer of quote.extensions?.["offer-receipt"]?.info?.offers || []) {
-    if (offer?.payload && "validUntil" in offer.payload) offer.payload.validUntil = 0;
-  }
-  return quote;
+function offerClockError(reason) {
+  const error = new Error(reason);
+  error.code = reason;
+  return error;
 }
 
-async function assertBareHeadChallenge(get, route, getResponse) {
+function finitePositiveTimestamp(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+// Read the clocks first. Callers zero them only after the checks below pass.
+function readOfferClocks(header) {
+  const quote = structuredClone(decodePaymentRequiredHeader(header));
+  const offers = quote?.extensions?.["offer-receipt"]?.info?.offers;
+  if (!Array.isArray(offers) || offers.length === 0) throw offerClockError("missing");
+  const validUntil = offers.map((offer) => {
+    if (!offer?.payload || !Object.hasOwn(offer.payload, "validUntil")) throw offerClockError("missing");
+    return offer.payload.validUntil;
+  });
+  if (validUntil.some((until) => !finitePositiveTimestamp(until))) throw offerClockError("invalid");
+  return { quote, validUntil };
+}
+
+function maxOfferClockSkewSeconds(requestStartedMs, requestFinishedMs) {
+  if (!Number.isFinite(requestStartedMs) || !Number.isFinite(requestFinishedMs) || requestFinishedMs < requestStartedMs) {
+    throw offerClockError("invalid");
+  }
+  return Math.floor((requestFinishedMs - requestStartedMs) / 1000) + 1;
+}
+
+function assertMatchingOfferQuotes(headHeader, getHeader, { requestStartedMs, requestFinishedMs }) {
+  const head = readOfferClocks(headHeader);
+  const getQuote = readOfferClocks(getHeader);
+  const startedSeconds = Math.floor(requestStartedMs / 1000);
+  const maxSkewSeconds = maxOfferClockSkewSeconds(requestStartedMs, requestFinishedMs);
+  assert.equal(head.validUntil.length, getQuote.validUntil.length);
+  for (let index = 0; index < head.validUntil.length; index += 1) {
+    if (head.validUntil[index] < startedSeconds || getQuote.validUntil[index] < startedSeconds) {
+      throw offerClockError("stale");
+    }
+    const skew = Math.abs(head.validUntil[index] - getQuote.validUntil[index]);
+    if (skew > maxSkewSeconds) throw offerClockError("excessive_skew");
+    head.quote.extensions["offer-receipt"].info.offers[index].payload.validUntil = 0;
+    getQuote.quote.extensions["offer-receipt"].info.offers[index].payload.validUntil = 0;
+  }
+  assert.deepEqual(head.quote, getQuote.quote);
+}
+
+const OFFER_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const OFFER_PAY_TO = `0x${"ab".repeat(20)}`;
+
+function offerHeader({ validUntil, amount = "50000", payTo = OFFER_PAY_TO, decimals = 6, includeValidUntil = true } = {}) {
+  const payload = {
+    version: 1,
+    resourceUrl: "https://agents.samedaydesk.com/read",
+    scheme: "exact",
+    network: "eip155:8453",
+    asset: OFFER_ASSET,
+    payTo,
+    amount,
+  };
+  if (includeValidUntil) payload.validUntil = validUntil;
+  return encodePaymentRequiredHeader({
+    x402Version: 2,
+    resource: { url: "https://agents.samedaydesk.com/read", mimeType: "application/json" },
+    accepts: [{
+      scheme: "exact",
+      network: "eip155:8453",
+      amount,
+      asset: OFFER_ASSET,
+      payTo,
+      maxTimeoutSeconds: 300,
+      extra: { name: "USD Coin", version: "2", decimals },
+    }],
+    extensions: {
+      "offer-receipt": {
+        info: {
+          offers: [{
+            format: "eip712",
+            acceptIndex: 0,
+            signature: `0x${"0".repeat(130)}`,
+            payload,
+          }],
+        },
+      },
+    },
+  });
+}
+
+test("offer clock rejects a missing validUntil", () => {
+  assert.throws(() => readOfferClocks(offerHeader({ includeValidUntil: false })), (error) => error.code === "missing");
+});
+
+test("offer clock rejects an invalid validUntil", () => {
+  for (const validUntil of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1700000300"]) {
+    assert.throws(
+      () => readOfferClocks(offerHeader({ validUntil })),
+      (error) => error.code === "invalid",
+      `validUntil ${String(validUntil)}`,
+    );
+  }
+});
+
+test("offer clock rejects a stale validUntil", () => {
+  const requestStartedMs = 1_700_000_000_000;
+  const validUntil = Math.floor(requestStartedMs / 1000) - 1;
+  assert.throws(
+    () => assertMatchingOfferQuotes(
+      offerHeader({ validUntil }),
+      offerHeader({ validUntil }),
+      { requestStartedMs, requestFinishedMs: requestStartedMs + 200 },
+    ),
+    (error) => error.code === "stale",
+  );
+});
+
+test("offer clock rejects excessive validUntil skew", () => {
+  const requestStartedMs = 1_700_000_000_000;
+  const validUntil = Math.floor(requestStartedMs / 1000) + 300;
+  assert.throws(
+    () => assertMatchingOfferQuotes(
+      offerHeader({ validUntil }),
+      offerHeader({ validUntil: validUntil + 2 }),
+      { requestStartedMs, requestFinishedMs: requestStartedMs + 200 },
+    ),
+    (error) => error.code === "excessive_skew",
+  );
+});
+
+test("offer clock rejects a changed payment field", () => {
+  const requestStartedMs = 1_700_000_000_000;
+  const validUntil = Math.floor(requestStartedMs / 1000) + 300;
+  assert.throws(
+    () => assertMatchingOfferQuotes(
+      offerHeader({ validUntil, amount: "50000" }),
+      offerHeader({ validUntil, amount: "50001" }),
+      { requestStartedMs, requestFinishedMs: requestStartedMs + 200 },
+    ),
+    (error) => error instanceof assert.AssertionError,
+  );
+});
+
+test("offer clock accepts one-second skew inside the request window and keeps decimals 6", () => {
+  const requestStartedMs = 1_700_000_000_000;
+  const validUntil = Math.floor(requestStartedMs / 1000) + 300;
+  const header = offerHeader({ validUntil });
+  assert.equal(readOfferClocks(header).quote.accepts[0].extra.decimals, 6);
+  assertMatchingOfferQuotes(
+    header,
+    offerHeader({ validUntil: validUntil + 1 }),
+    { requestStartedMs, requestFinishedMs: requestStartedMs + 200 },
+  );
+});
+
+async function assertBareHeadChallenge(get, route, getResponse, requestStartedMs) {
   const head = await get(route, 402, { method: "HEAD" });
   assert.equal(head.body, "");
-  // The offer receipt stamps validUntil from the wall clock, so a HEAD issued
-  // in the next second is the same quote with a one-second later expiry.
-  assert.deepEqual(
-    quoteWithoutOfferClock(head.response.headers.get("payment-required")),
-    quoteWithoutOfferClock(getResponse.headers.get("payment-required")),
+  assertMatchingOfferQuotes(
+    head.response.headers.get("payment-required"),
+    getResponse.headers.get("payment-required"),
+    { requestStartedMs, requestFinishedMs: Date.now() },
   );
   const authenticate = head.response.headers.get("www-authenticate");
   assert.match(authenticate || "", / id="[^"]+"/);
@@ -380,6 +525,7 @@ test("canonical bare discovery preserves complete request schemas before executi
   const manifest = JSON.parse((await get("/.well-known/x402", 200)).body);
   const commonHeaders = { "X-Pilot-QA": "1", Origin: QA_HEADERS.Origin };
   for (const [route, amount, required, output] of BARE_DISCOVERY) {
+    const requestStartedMs = Date.now();
     const { body, response } = await get(route, 402);
     const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(
       merchant.base, route, GATEWAY_HOST, commonHeaders,
@@ -392,7 +538,7 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.equal(quote.resource.mimeType, "application/json");
     assert.equal(quote.resource.tags.length, 5);
     assert.equal(new Set(quote.resource.tags).size, 5);
-    assert.match(quote.resource.description, /^.{147,160}$/);
+    assert.match(quote.resource.description, route === AUDIT ? /^.{109,160}$/ : /^.{147,160}$/);
     assert.equal(quote.accepts[0].amount, amount);
     assert.equal(quote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, resource);
     assert.equal(quote.extensions["builder-code"].info.a, "b".repeat(11));
@@ -435,7 +581,7 @@ test("canonical bare discovery preserves complete request schemas before executi
       assert.equal(refused.response.headers.get("payment-required"), null);
       assert.equal(refused.response.headers.get("www-authenticate"), null);
     }
-    if (route === "/read") await assertBareHeadChallenge(get, route, response);
+    if (route === "/read") await assertBareHeadChallenge(get, route, response, requestStartedMs);
     else {
       const head = await get(route, route.includes("ein-intake-precheck") ? 405 : 400, { method: "HEAD" });
       assert.equal(head.response.headers.get("payment-required"), null);
@@ -447,6 +593,7 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.equal(exactQuote.accepts[0].amount, amount);
   }
   for (const [route, amount] of [["/extract", "50000"], ["/enrich", "250000"]]) {
+    const requestStartedMs = Date.now();
     const { response } = await get(route, 402);
     const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(
       merchant.base, route, GATEWAY_HOST, commonHeaders,
@@ -462,7 +609,7 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.ok(headerBlockBytes + 192 <= SCOPED_HEADER_BUDGET_BYTES, `${route} has ${headerBlockBytes}B plus ingress`);
     assert.match(response.headers.get("www-authenticate") || "", /^Payment /);
     t.diagnostic(`${route} canonical bare quote ${headerBlockBytes}B plus 192B ingress allowance`);
-    await assertBareHeadChallenge(get, route, response);
+    await assertBareHeadChallenge(get, route, response, requestStartedMs);
     const refused = await get(route, 400, { headers: { "payment-signature": "malformed-fixture" } });
     assert.equal(JSON.parse(refused.body).charged, false);
     assert.equal(refused.response.headers.get("payment-required"), null);

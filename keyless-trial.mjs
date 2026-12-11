@@ -107,6 +107,15 @@ export function keylessTrialExhaustedBody(base) {
   };
 }
 
+export const MARKDOWN_PREFIX_PATH = "/md";
+export const PAID_ENDPOINT_HEADER = "X-Paid-Endpoint";
+export const CREDIT_PACK_POINTER_HEADER = "X-Credit-Pack";
+export const TRY_LIMIT_HEADER = "X-Try-Limit";
+export const MARKDOWN_PREFIX_URL_MAX = 2048;
+
+const MARKDOWN_PREFIX_ENCODED_MAX = MARKDOWN_PREFIX_URL_MAX * 3;
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
 export function keylessTrialLlmsSection({ origin, limit }) {
   const base = String(origin).replace(/\/$/, "");
   const pack = upgradePackUrl(base);
@@ -114,8 +123,115 @@ export function keylessTrialLlmsSection({ origin, limit }) {
   return [
     `- [GET /try/read](${base}/try/read): ${limit} free public page reads per client IP per UTC day. No API key, wallet, or signup. Same Markdown as /read. Headers: X-Free-Calls-Remaining, X-Free-Calls-Limit, X-Upgrade-Pack ${pack}.`,
     `- [GET /try/extract](${base}/try/extract): the same daily cap for a structured extract. Paid calls stay on /read and /extract at $0.05. 100 calls are $5 at ${pack} with header ${CREDIT_TOKEN_HEADER}.`,
+    `- [GET /md/<url>](${base}/md/https://example.com): paste a public URL at ${base}/md/<url>. ${base}/md/https://example.com and ${base}/md/example.com use the same ${limit} free reads, SSRF guard, and reader as /try/read. text/markdown by default. Accept: application/json returns the /try/read JSON. Headers: X-Paid-Endpoint ${base}/read, X-Credit-Pack ${pack}, X-Try-Limit.`,
     `- Remote MCP, two lines: \`${claude}\` then \`${remote}\`.`,
   ].join("\n");
+}
+
+export function markdownPrefixPointerHeaders(origin, limit) {
+  const base = String(origin).replace(/\/$/, "");
+  const cap = Number(limit);
+  if (!Number.isInteger(cap) || cap < 1) throw new Error("markdown prefix limit must be a positive integer");
+  return {
+    [PAID_ENDPOINT_HEADER]: `${base}/read`,
+    [CREDIT_PACK_POINTER_HEADER]: upgradePackUrl(base),
+    [TRY_LIMIT_HEADER]: String(cap),
+  };
+}
+
+export function markdownPrefixUsageDocument({ origin, limit }) {
+  const base = String(origin).replace(/\/$/, "");
+  const headers = markdownPrefixPointerHeaders(base, limit);
+  return [
+    "# Read one public page as Markdown",
+    "",
+    "Paste the page URL after /md/. No API key, wallet, or signup.",
+    "",
+    "```",
+    `curl -sS ${base}/md/https://example.com`,
+    `curl -sS ${base}/md/example.com`,
+    "```",
+    "",
+    `A bare hostname gets https://. ${headers[TRY_LIMIT_HEADER]} free reads per client IP per UTC day, the same cap and SSRF guard as GET /try/read.`,
+    "",
+    "Send `Accept: application/json` for the same JSON as GET /try/read.",
+    "",
+    `High volume: ${headers[PAID_ENDPOINT_HEADER]}`,
+    `100 calls for $5: ${headers[CREDIT_PACK_POINTER_HEADER]}`,
+    "",
+  ].join("\n");
+}
+
+export function acceptsMarkdownPrefixJson(accept) {
+  if (typeof accept !== "string" || accept.trim() === "") return false;
+  for (const part of accept.split(",")) {
+    const [media, ...params] = part.split(";").map((item) => item.trim());
+    if (media.toLowerCase() !== "application/json") continue;
+    const quality = params.find((item) => /^q=/i.test(item));
+    if (!quality) return true;
+    const value = Number(quality.slice(2));
+    if (Number.isFinite(value) && value > 0) return true;
+  }
+  return false;
+}
+
+export function renderMarkdownPrefixPage({ title, source, markdown }) {
+  const clean = (value) => String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+  const lines = [];
+  const heading = clean(title);
+  if (heading) lines.push(`Title: ${heading}`);
+  lines.push(`Source: ${clean(source)}`);
+  const body = String(markdown ?? "").replace(/\s+$/u, "");
+  return `${lines.join("\n")}\n\n${body}${body ? "\n" : ""}`;
+}
+
+function validMarkdownPrefixAuthority(authority) {
+  const portMatch = /:(\d{1,5})$/.exec(authority);
+  let host = authority;
+  if (portMatch) {
+    const port = Number(portMatch[1]);
+    if (port < 1 || port > 65535) return false;
+    host = authority.slice(0, -portMatch[0].length);
+  } else if (authority.includes(":")) {
+    return false;
+  }
+  if (!host || host.length > 253) return false;
+  const name = host.endsWith(".") ? host.slice(0, -1) : host;
+  if (!name || name.length > 253 || name.endsWith(".")) return false;
+  return name.split(".").every((label) => HOST_LABEL.test(label));
+}
+
+function markdownPrefixCandidate(text) {
+  if (/^https?:\/\//i.test(text)) return text;
+  const collapsed = /^(https?):\/(?!\/)(.+)$/i.exec(text);
+  if (collapsed) return `${collapsed[1].toLowerCase()}://${collapsed[2]}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return null;
+  if (text.startsWith("//") || text.startsWith("/") || text.startsWith("\\") || text.includes("\\")) return null;
+  const cut = text.search(/[/?#]/);
+  const authority = cut === -1 ? text : text.slice(0, cut);
+  if (!validMarkdownPrefixAuthority(authority)) return null;
+  return `https://${text}`;
+}
+
+// Path remainder after /md/, including a target query string. Bare /md and /md/ are usage.
+export function parseMarkdownPrefixRequest(originalUrl) {
+  const hashless = String(originalUrl ?? "").split("#", 1)[0];
+  if (hashless === MARKDOWN_PREFIX_PATH || hashless.startsWith(`${MARKDOWN_PREFIX_PATH}?`)) return { kind: "usage" };
+  if (hashless === `${MARKDOWN_PREFIX_PATH}/` || hashless.startsWith(`${MARKDOWN_PREFIX_PATH}/?`)) return { kind: "usage" };
+  if (!hashless.startsWith(`${MARKDOWN_PREFIX_PATH}/`)) return { kind: "unrelated" };
+  const encoded = hashless.slice(`${MARKDOWN_PREFIX_PATH}/`.length);
+  if (encoded.length === 0) return { kind: "usage" };
+  if (encoded.length > MARKDOWN_PREFIX_ENCODED_MAX) return { kind: "invalid" };
+  let text;
+  try {
+    text = decodeURIComponent(encoded);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (!text || text.length > MARKDOWN_PREFIX_URL_MAX || /[\u0000-\u001f\u007f]/.test(text)) return { kind: "invalid" };
+  const url = markdownPrefixCandidate(text);
+  if (!url || url.length > MARKDOWN_PREFIX_URL_MAX) return { kind: "invalid" };
+  return { kind: "target", url };
 }
 
 export function keylessTrialOpenApiPaths() {
