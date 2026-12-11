@@ -394,6 +394,29 @@ test("canonical bare discovery preserves complete request schemas before executi
     assert.equal(exactQuote.extensions["offer-receipt"].info.offers[0].payload.resourceUrl, example.href);
     assert.equal(exactQuote.accepts[0].amount, amount);
   }
+  for (const [route, amount] of [["/extract", "50000"], ["/enrich", "250000"]]) {
+    const { response } = await get(route, 402);
+    const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(
+      merchant.base, route, GATEWAY_HOST, commonHeaders,
+    ));
+    const quote = decodePaymentRequiredHeader(value);
+    assert.equal(quote.resource.url, `https://${GATEWAY_HOST}${route}`);
+    assert.equal(quote.accepts[0].amount, amount);
+    assert.equal(quote.resource.tags.length, 5);
+    assert.equal(new Set(quote.resource.tags).size, 5);
+    assert.equal(validateDiscoveryExtensionSpec(quote.extensions.bazaar).valid, true);
+    assert.equal(validateDiscoveryExtension(quote.extensions.bazaar).valid, true);
+    assert.equal(quote.extensions.bazaar.info.input.method, "GET");
+    assert.ok(headerBlockBytes + 192 <= SCOPED_HEADER_BUDGET_BYTES, `${route} has ${headerBlockBytes}B plus ingress`);
+    assert.match(response.headers.get("www-authenticate") || "", /^Payment /);
+    t.diagnostic(`${route} canonical bare quote ${headerBlockBytes}B plus 192B ingress allowance`);
+    const refused = await get(route, 400, { headers: { "payment-signature": "malformed-fixture" } });
+    assert.equal(JSON.parse(refused.body).charged, false);
+    assert.equal(refused.response.headers.get("payment-required"), null);
+    const queried = await get(`${route}?unused=1`, 400);
+    assert.equal(JSON.parse(queried.body).charged, false);
+    assert.equal(queried.response.headers.get("payment-required"), null);
+  }
   for (const route of ["/commerce/payment-offer-preflight", "/chain/transaction-receipt",
     "/commerce/contract-qualified-search", "/distribution/agent-surface-budget-audit"]) {
     const { value, headerBlockBytes } = summarizeQuoteHeaders(await receiveHeaderBlock(merchant.base, route, GATEWAY_HOST, commonHeaders));

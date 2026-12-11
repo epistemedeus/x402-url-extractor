@@ -1,0 +1,13 @@
+# Direct Streamable HTTP MCP server for Smithery-style remote discovery.
+# Smithery stopped accepting submissions on 2026-10-31. This file names the
+# public URL for any crawler that still reads smithery.yaml.
+name: x402-data-gateway
+target: remote
+startCommand:
+  type: streamableHttp
+  url: https://agents.samedaydesk.com/mcp
+  configSchema:
+    type: object
+    properties: {}
+    additionalProperties: false
+  exampleConfig: {}
