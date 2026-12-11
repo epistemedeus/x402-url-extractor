@@ -163,11 +163,11 @@ test("mounted Base quote and both OpenAPI profiles agree with the actionable Baz
   assert.deepEqual(openApi["x-payment-info"].operation.supportedRails, ["x402", "mpp"]);
   assert.equal(openApi["x-payment-info"].operation.price, "1000");
   const input = quote.extensions.bazaar.info.input.queryParams;
-  assert.deepEqual(input, { service: "llc-ein-399", formed: "no", hasEin: "no", state: "Wyoming" });
+  assert.deepEqual(input, { service: "llc-ein-399", formed: "no", hasEin: "no", state: "Tennessee", memberCount: "1" });
   assert.equal((await send(`${path}?${new URLSearchParams(input)}`)).status, 402);
   const model = openApi.responses["200"].content["application/json"];
   assert.equal(model.schema.properties.estimatedTotalCents.type, "integer");
-  assert.equal(model.example.estimatedTotalCents, 39900);
+  assert.equal(model.example.estimatedTotalCents, 59900);
   assert.doesNotMatch(JSON.stringify({ quote, openApi }), /order-payments|passport|uploadUrl|claimToken|subjectId/i);
   const preflight = await send(path, { method: "OPTIONS", headers: { "access-control-request-method": "GET", "access-control-request-headers": "payment-signature, authorization" } });
   assert.equal(preflight.status, 204);

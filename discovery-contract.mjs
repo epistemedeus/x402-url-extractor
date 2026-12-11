@@ -10,6 +10,33 @@ const outputContracts = new Map();
 const requestContracts = new Map();
 const quoteOutputs = new Map();
 const headerProfiles = new Map();
+const parityGaps = [];
+
+function sortedKeys(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort() : [];
+}
+
+function recordQueryParity(routeKey, extension) {
+  for (const container of ["queryParams", "body"]) {
+    const schema = extension.schema?.properties?.input?.properties?.[container];
+    const example = extension.info?.input?.[container];
+    if (!schema?.properties || !example || Array.isArray(example) || typeof example !== "object") continue;
+    const schemaKeys = sortedKeys(schema.properties);
+    const exampleKeys = sortedKeys(example);
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    const missingRequired = required.filter((key) => !exampleKeys.includes(key));
+    const unknown = exampleKeys.filter((key) => !schemaKeys.includes(key));
+    // Optional schema fields may stay out of the public example. A synthetic
+    // referral must not be copied into the callable example URL.
+    if (missingRequired.length || unknown.length) {
+      parityGaps.push({ routeKey, container, schemaKeys, exampleKeys });
+    }
+  }
+}
+
+export function discoveryParityGaps() {
+  return parityGaps.map((gap) => ({ ...gap, schemaKeys: [...gap.schemaKeys], exampleKeys: [...gap.exampleKeys] }));
+}
 
 // The full response contract remains in catalog and JSON discovery. These
 // paths identify useful response fields in the bounded PAYMENT-REQUIRED header.
@@ -19,6 +46,8 @@ const headerOutputFields = new Map([
   ["GET /chain/transaction-receipt", ["decision", "transaction.status"]],
   ["GET /commerce/contract-qualified-search", ["decision", "qualified.route"]],
   ["GET /distribution/agent-surface-budget-audit", ["decision"]],
+  ["GET /conformance/sep2127-audit", ["decision"]],
+  ["GET /conformance/x402-budget-audit", ["decision"]],
   ["GET /enrich", ["domain", "company.name"]],
   ["GET /deep-audit", ["summary.aiReadinessScore", "summary.grade"]],
   ["GET /read", ["url", "markdown"]],
@@ -47,6 +76,16 @@ const indexedHeaderExamples = new Map([
   }],
   ["GET /distribution/agent-surface-budget-audit", {
     queryParams: { origin: "https://ein.llc" },
+    outputFields: ["decision"],
+    requiredQueryFallback: true,
+  }],
+  ["GET /conformance/sep2127-audit", {
+    queryParams: { url: "https://example.com" },
+    outputFields: ["decision"],
+    requiredQueryFallback: true,
+  }],
+  ["GET /conformance/x402-budget-audit", {
+    queryParams: { url: "https://example.com/" },
     outputFields: ["decision"],
     requiredQueryFallback: true,
   }],
@@ -142,6 +181,7 @@ export function declareDiscoveryContract(config = {}) {
     }
     outputContracts.set(routeKey, structuredClone({ example: output.example, schema: outputSchema }));
     requestContracts.set(routeKey, structuredClone({ example: extension.info.input, schema: extension.schema.properties.input }));
+    recordQueryParity(routeKey, extension);
     const headerFields = headerOutputFields.get(routeKey);
     if (headerFields) {
       const indexed = indexedHeaderExamples.get(routeKey);

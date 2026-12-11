@@ -263,7 +263,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 20_000);
     const onData = (chunk) => {
       output = `${output}${chunk}`.slice(-20_000);
-      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (23 paid tools)")) return;
+      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (25 paid tools)")) return;
       clearTimeout(timer);
       resolve(true);
     };
@@ -435,6 +435,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     const cards = [
       ["/.well-known/mcp.json", "application/json"],
       ["/.well-known/mcp/server-card.json", "application/mcp-server-card+json"],
+      ["/mcp/server-card", "application/mcp-server-card+json"],
     ];
     for (const [route, media] of cards) {
       const headers = { ...qa, accept: media, origin: "https://example.com", host: "untrusted.example" };
@@ -671,15 +672,15 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     assert.ok(started <= Date.parse(fresh.evaluatedAt) && Date.parse(fresh.evaluatedAt) <= Date.now());
     assert.deepEqual({ ...fresh, evaluatedAt: published.evaluatedAt }, published);
   }
-  assert.equal(receipt.actionCount, 23);
-  assert.equal(receipt.llmsCanonicalCount, 23);
+  assert.equal(receipt.actionCount, 25);
+  assert.equal(receipt.llmsCanonicalCount, 25);
   assert.equal(receipt.llmsAlternateCount, 1);
-  assert.equal(receipt.mcpToolCount, 23);
-  assert.equal(mcpDescriptor.paidToolCount, 23);
+  assert.equal(receipt.mcpToolCount, 25);
+  assert.equal(mcpDescriptor.paidToolCount, 25);
   assert.equal(mcpDescriptor.registered, true);
   const catalogAgreement = compareMcpCatalog(mcpDescriptor, mcpTools);
   assert.equal(catalogAgreement.ok, true, JSON.stringify(catalogAgreement.differences));
-  assert.equal(manifest.items.length, 25);
+  assert.equal(manifest.items.length, 27);
   assert.equal(manifest.items.filter(item => item.resource.routeTemplate === EIN_PRECHECK).length, 1);
   const declaredAgentSources = listDeclaredAgentDiscoverySources();
   assert.deepEqual(

@@ -104,6 +104,14 @@ export const BAZAAR_RESOURCE_METADATA = Object.freeze({
     serviceName: "SameDayDesk",
     tags: Object.freeze(["careers", "job-board", "coverage", "ashby", "workday"]),
   }),
+  "/conformance/sep2127-audit": Object.freeze({
+    serviceName: "SameDayDesk",
+    tags: Object.freeze(["sep-2127", "mcp", "ai-catalog", "erc-8004", "conformance"]),
+  }),
+  "/conformance/x402-budget-audit": Object.freeze({
+    serviceName: "SameDayDesk",
+    tags: Object.freeze(["x402", "mpp", "header-budget", "bazaar", "conformance"]),
+  }),
 });
 
 export function validateBazaarResourceMetadata(metadata = BAZAAR_RESOURCE_METADATA) {

@@ -273,6 +273,18 @@ const CLOSED_MCP_PRODUCTS = Object.freeze({
     resource: "mcp://tool/careers_board",
     httpRoute: "/data/careers-board",
   }),
+  sep2127_audit: Object.freeze({
+    tool: "sep2127_audit",
+    productSku: "samedaydesk-sep2127-audit",
+    resource: "mcp://tool/sep2127_audit",
+    httpRoute: "/conformance/sep2127-audit",
+  }),
+  x402_budget_audit: Object.freeze({
+    tool: "x402_budget_audit",
+    productSku: "samedaydesk-x402-budget-audit",
+    resource: "mcp://tool/x402_budget_audit",
+    httpRoute: "/conformance/x402-budget-audit",
+  }),
 });
 
 const utf8Encoder = new TextEncoder();

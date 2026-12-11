@@ -202,7 +202,7 @@ test("named-board read charges only a prepared observation on both rails", { tim
   });
   merchant = await startMerchant({ dataDir, facilitatorUrl: facilitator.url, scenarioFile, fetchLog });
   const deadline = Date.now() + 20_000;
-  while (!merchant.output().includes("MCP server:  POST /mcp (23 paid tools)")) {
+  while (!merchant.output().includes("MCP server:  POST /mcp (25 paid tools)")) {
     if (Date.now() > deadline) throw new Error(`MCP mount timed out:\n${merchant.output().slice(-2000)}`);
     await sleep(50);
   }
@@ -270,9 +270,9 @@ test("named-board read charges only a prepared observation on both rails", { tim
   assert.equal(cold.callerResultFeedback.invoked, false);
   assert.match(cold.files["PUBLIC-RECIPE.md"], /careers/);
   assert.equal(Object.hasOwn(homepage.paidRoutes, `GET ${CAREERS_BOARD_PATH}`), false);
-  assert.equal(mcpDescriptor.paidToolCount, 23);
+  assert.equal(mcpDescriptor.paidToolCount, 25);
   assert.equal(mcpDescriptor.toolCount, mcpDescriptor.tools.length);
-  assert.equal(mcpDescriptor.tools.filter((tool) => tool.charged).length, 23);
+  assert.equal(mcpDescriptor.tools.filter((tool) => tool.charged).length, 25);
   assert.equal(mcpDescriptor.freeTools.some((tool) => tool.name === "careers_board_cold" && tool.charged === false), true);
   assert.equal(mcpDescriptor.freeTools.some((tool) => tool.name === "recover_paid_result" && tool.charged === false), true);
   assert.match(llms, /\/data\/careers-board/);
@@ -568,7 +568,7 @@ test("explicit feedback binds one paid careers result and the MCP rail settles o
     extraEnv: { CALLER_RESULT_FEEDBACK_KEY: feedbackKey },
   });
   const deadline = Date.now() + 20_000;
-  while (!merchant.output().includes("MCP server:  POST /mcp (23 paid tools)")) {
+  while (!merchant.output().includes("MCP server:  POST /mcp (25 paid tools)")) {
     if (Date.now() > deadline) throw new Error(`MCP mount timed out:\n${merchant.output().slice(-2000)}`);
     await sleep(50);
   }

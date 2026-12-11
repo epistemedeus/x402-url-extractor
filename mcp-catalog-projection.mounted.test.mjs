@@ -181,7 +181,7 @@ function expectConfigured(descriptor, listed, flags) {
   const freeNames = [...(flags.pageChange ? ["page_change"] : []), ...ALWAYS_FREE];
   assert.equal(descriptor.registered, true);
   assert.equal(descriptor.mountState, "ready");
-  assert.equal(descriptor.paidToolCount, 23 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0));
+  assert.equal(descriptor.paidToolCount, 25 + (flags.extractBatch ? 1 : 0) + (flags.lockfile ? 1 : 0));
   assert.equal(descriptor.toolCount, descriptor.paidToolCount + freeNames.length);
   assert.deepEqual(descriptor.tools.filter((tool) => tool.charged === false).map((tool) => tool.name), freeNames);
   assert.equal(descriptor.tools.some((tool) => tool.name === "extract_batch"), flags.extractBatch === true);
@@ -200,8 +200,11 @@ function expectConfigured(descriptor, listed, flags) {
   for (const row of descriptor.tools) {
     const tool = byName.get(row.name);
     assert.match(tool.title, /[A-Za-z]/, row.name);
+    const readOnlyPaid = row.name === "sep2127_audit" || row.name === "x402_budget_audit";
     const effects = row.charged
-      ? { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
+      ? (readOnlyPaid
+        ? { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+        : { readOnlyHint: false, destructiveHint: true, openWorldHint: true })
       : freeAnnotations[row.name];
     assert.ok(effects, row.name);
     assert.deepEqual(tool.annotations, { title: tool.title, ...effects }, row.name);

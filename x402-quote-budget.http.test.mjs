@@ -177,6 +177,10 @@ async function mount(t, { dualRail = false, builderCode = "bc_a", receiptSigning
       verified.push(JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString()));
       return res.end(JSON.stringify({ isValid: false, invalidReason: "fixture_signature_refused" }));
     }
+    if (req.headers["user-agent"] === "cursor-port-probe") {
+      res.writeHead(404).end();
+      return;
+    }
     unexpected.push(`${req.method} ${req.url}`);
     res.writeHead(500).end("{}");
   });

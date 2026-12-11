@@ -101,7 +101,7 @@ async function startMerchant(dataDir, facilitatorUrl) {
     const timer = setTimeout(() => reject(new Error(`startup timed out: ${output.slice(-2000)}`)), 20_000);
     const onData = (chunk) => {
       output = `${output}${chunk}`.slice(-40_000);
-      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (25 paid tools)")) return;
+      if (!output.includes(`x402-merchant listening on :${port}`) || !output.includes("MCP server:  POST /mcp (27 paid tools)")) return;
       clearTimeout(timer);
       resolve();
     };
@@ -158,7 +158,7 @@ test("declared methods, tool text, catalogs, and output schemas stay aligned", {
     fetch(`${merchant.base}/llms.txt`).then((response) => response.text()),
     fetch(`${merchant.base}/`).then((response) => response.json()),
   ]);
-  assert.equal(catalog.actions.length, 25);
+  assert.equal(catalog.actions.length, 27);
   assert.equal(catalog.freeRecipes.every((recipe) => recipe.charged === false && recipe.priceAtomicUsdc === null), true);
   assert.equal(JSON.stringify(catalog.freeRecipes).includes("not mcp://"), false);
   assert.equal(JSON.stringify(gateway).includes("not mcp://"), false);
