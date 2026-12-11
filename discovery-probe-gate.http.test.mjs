@@ -186,10 +186,24 @@ function stableMppChallenge(value) {
   return value.replace(/ id="[^"]*"/, "").replace(/, expires="[^"]*"/, "");
 }
 
+function assertSamePaymentRequired(headHeader, getHeader) {
+  const headQuote = decodePaymentRequiredHeader(headHeader);
+  const getQuote = decodePaymentRequiredHeader(getHeader);
+  const offers = "offer-receipt";
+  const headUntil = headQuote.extensions[offers].info.offers[0].payload.validUntil;
+  const getUntil = getQuote.extensions[offers].info.offers[0].payload.validUntil;
+  assert.equal(typeof headUntil, "number");
+  assert.ok(Math.abs(headUntil - getUntil) <= 2, `HEAD validUntil ${headUntil} drifted from GET ${getUntil}`);
+  delete headQuote.extensions[offers].info.offers[0].payload.validUntil;
+  delete getQuote.extensions[offers].info.offers[0].payload.validUntil;
+  assert.deepEqual(headQuote, getQuote);
+}
+
 async function assertBareHeadChallenge(get, route, getResponse) {
   const head = await get(route, 402, { method: "HEAD" });
   assert.equal(head.body, "");
-  assert.equal(head.response.headers.get("payment-required"), getResponse.headers.get("payment-required"));
+  // validUntil is wall-clock seconds, so HEAD across a second boundary differs by one.
+  assertSamePaymentRequired(head.response.headers.get("payment-required"), getResponse.headers.get("payment-required"));
   const authenticate = head.response.headers.get("www-authenticate");
   assert.match(authenticate || "", / id="[^"]+"/);
   assert.match(authenticate || "", /expires="[^"]+"/);
