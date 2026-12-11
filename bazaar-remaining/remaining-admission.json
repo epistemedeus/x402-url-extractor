@@ -1,0 +1,13 @@
+{
+  "source": "466ac64292578ebd0922567db88820bf1ef8a14d",
+  "deployment": "3d3f0e18-f6e7-4181-b3e9-af230b46d8c5",
+  "status": "SUCCESS",
+  "facilitator": "cdp",
+  "adoptedPolicySha256": "b064f1366dc8eb87fef26124da6a2b2ad02ebde6143ea186ed62cc6c3dae8791",
+  "reviewedCandidatePolicySha256": "22a008f60775c1ec08a01c6f0f06d86d3b1a2a9281e3e8e3888dbce6879a8dde",
+  "candidateAdopted": false,
+  "remainingAtomic": "105000",
+  "alreadyPaidAtomic": "575000",
+  "signed": false,
+  "sent": false
+}

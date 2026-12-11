@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: the three remaining calls sum to 105000 and use a new LiveRamp operation
+ok 1 - the three remaining calls sum to 105000 and use a new LiveRamp operation
+  ---
+  duration_ms: 0.625068
+  type: 'test'
+  ...
+# Subtest: the second consumer paidBefore bug throws, and the hash join classifies that historical zero only
+ok 2 - the second consumer paidBefore bug throws, and the hash join classifies that historical zero only
+  ---
+  duration_ms: 1.516268
+  type: 'test'
+  ...
+# Subtest: a fresh quote for each remaining call qualifies before any wallet read or send
+ok 3 - a fresh quote for each remaining call qualifies before any wallet read or send
+  ---
+  duration_ms: 0.369884
+  type: 'test'
+  ...
+# Subtest: wrong source, price, recipient, domain, schema, another unknown send, a duplicate operation, and over cap refuse first
+ok 4 - wrong source, price, recipient, domain, schema, another unknown send, a duplicate operation, and over cap refuse first
+  ---
+  duration_ms: 0.447822
+  type: 'test'
+  ...
+# Subtest: recovery qualifies a fresh LiveRamp operation and does not rerun the Acxiom purpose
+ok 5 - recovery qualifies a fresh LiveRamp operation and does not rerun the Acxiom purpose
+  ---
+  duration_ms: 0.174897
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 46.606441
