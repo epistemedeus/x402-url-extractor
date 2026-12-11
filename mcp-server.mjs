@@ -1,4 +1,4 @@
-// mcp-server.mjs — a PAID MCP server (streamable-HTTP) that exposes the same tools
+// mcp-server.mjs: a PAID MCP server (streamable-HTTP) that exposes the same tools
 // as our HTTP x402 routes, gated by x402, so MCP-enabled agent clients (Claude
 // Desktop, Cursor, Windsurf, etc.) can discover them via `tools/list` (free) and
 // pay-per-call via `tools/call` (x402). This reaches a buyer pool the HTTP/x402scan/
@@ -41,7 +41,7 @@ import { classifyDeclaredAgentDiscoverySource, listDeclaredAgentDiscoverySources
 import { drainJournalObservations, journalObservationStatus, observeContinuationTransmission } from "./commerce-journal-admission.mjs";
 import { readExtractBatchInputRefusalCode } from "./extract-batch.mjs";
 import { MCP_RECOVERY_META, MCP_RECOVERY_TOOL, trackReplaySettlementAttempts } from "./idempotency-replay.mjs";
-import { enterMcpAttribution, recordVerifiedX402Settlement } from "./agentic-attribution-gateway.mjs";
+import { enterMcpAttribution, recordFacilitatorSettlement } from "./agentic-attribution-gateway.mjs";
 import { assertPreparedMatchesProjection, projectMcpInventory } from "./mcp-catalog-projection.mjs";
 import { MCP_JSON_RPC_MAX_BYTES, mcpJsonRpcOverlimitBody } from "./mcp-json-rpc-limit.mjs";
 import { MCP_SERVER_INPUT_LIMITS } from "./mcp-tool-input-ceiling.mjs";
@@ -399,7 +399,7 @@ function httpRouteToolHandler(tool, baseUrl) {
         return refuse({ ...asToolResult({ ok: false, error: "request_body_too_large", charged: false }), isError: true });
       }
     }
-    const headers = { host: resource.host, "x-forwarded-proto": "https" };
+    const headers = { host: resource.host, "x-forwarded-proto": "https", "x-samedaydesk-referral-hop": "1" };
     if (method === "POST") headers["content-type"] = "application/json";
     // Retain only a canonical, caller-declared source on the existing HTTP
     // writer. Never forward owner tokens, identity headers or arbitrary labels.
@@ -433,6 +433,10 @@ function httpRouteToolHandler(tool, baseUrl) {
         req.on("error", reject);
         req.end(body ?? undefined);
       });
+      request?.agentReferral?.observeResponse({
+        statusCode: response.statusCode,
+        getHeader: name => response.headers[name],
+      }, route.path);
       const chunks = [];
       let bytes = 0;
       for await (const part of response) {
@@ -992,9 +996,7 @@ async function prepareMerchantMcp({
     await configureResourceServer(resourceServer);
   }
   if (typedEnabled) registerOfficialLifecycleHooks(resourceServer);
-  resourceServer.onAfterSettle((context) => {
-    recordVerifiedX402Settlement(context?.result);
-  });
+  resourceServer.onAfterSettle(recordFacilitatorSettlement);
   resourceServer.onAfterSettle((context) => {
     const authority = nativePaymentAuthorityAls.getStore();
     if (authority) { authority.settlement = context?.result; authority.settlementAttempted = true; }
