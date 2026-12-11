@@ -2750,8 +2750,10 @@ const hasPaymentCredential = (req) => {
 };
 
 // Machine registries discover a paid GET by probing its bare canonical URL.
-// Permit only the exact empty, credential-free request to reach the unsigned
-// challenge. Any query key or payment credential restores normal validation.
+// /read, /extract, and /enrich are the three buyer routes CDP stores without
+// a query string. Permit only the exact empty, credential-free request to
+// reach the unsigned challenge. Any query key or payment credential restores
+// normal validation.
 const isUnsignedDiscoveryProbe = (req) => (
   req.method === "GET"
   && Object.keys(req.query || {}).length === 0
@@ -2762,6 +2764,8 @@ const isUnsignedDiscoveryProbe = (req) => (
 // an executable default query. A retry with inputs goes through normal validation.
 const canonicalBareDiscoveryRoutes = new Set([
   "/read",
+  "/extract",
+  "/enrich",
   SELLER_INTEGRITY_AUDIT_ROUTE,
   ...(NETWORK === EIN_PRECHECK_NETWORK ? [EIN_PRECHECK_PATH] : []),
 ]);
@@ -2837,6 +2841,7 @@ const isPublicGitHubRepo = (value) => Boolean(parseRepo(value));
 
 // These routes require complete input before replay admission or a payment offer.
 app.get("/extract", (req, res, next) => {
+  if (res.locals.canonicalBareDiscovery) return next();
   const url = req.query.url;
   let urlOk = false;
   try {

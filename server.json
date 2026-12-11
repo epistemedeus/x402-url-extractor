@@ -1,7 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.epistemedeus/x402-data-gateway",
-  "description": "Agent tools for discovery, payment safety, data extraction, and DeFi.",
+  "title": "SameDayDesk Gateway",
+  "description": "Paid agent tools for URL read, extract, and enrich. Keyless /try/read trial.",
   "version": "1.23.55",
   "websiteUrl": "https://agents.samedaydesk.com/",
   "repository": {
