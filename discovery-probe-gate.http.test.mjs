@@ -186,10 +186,23 @@ function stableMppChallenge(value) {
   return value.replace(/ id="[^"]*"/, "").replace(/, expires="[^"]*"/, "");
 }
 
+function quoteWithoutOfferClock(value) {
+  const quote = decodePaymentRequiredHeader(value);
+  for (const offer of quote.extensions?.["offer-receipt"]?.info?.offers || []) {
+    if (offer?.payload && "validUntil" in offer.payload) offer.payload.validUntil = 0;
+  }
+  return quote;
+}
+
 async function assertBareHeadChallenge(get, route, getResponse) {
   const head = await get(route, 402, { method: "HEAD" });
   assert.equal(head.body, "");
-  assert.equal(head.response.headers.get("payment-required"), getResponse.headers.get("payment-required"));
+  // The offer receipt stamps validUntil from the wall clock, so a HEAD issued
+  // in the next second is the same quote with a one-second later expiry.
+  assert.deepEqual(
+    quoteWithoutOfferClock(head.response.headers.get("payment-required")),
+    quoteWithoutOfferClock(getResponse.headers.get("payment-required")),
+  );
   const authenticate = head.response.headers.get("www-authenticate");
   assert.match(authenticate || "", / id="[^"]+"/);
   assert.match(authenticate || "", /expires="[^"]+"/);
