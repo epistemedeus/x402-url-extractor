@@ -186,10 +186,34 @@ function stableMppChallenge(value) {
   return value.replace(/ id="[^"]*"/, "").replace(/, expires="[^"]*"/, "");
 }
 
+// offer-receipt.validUntil is wall-clock seconds. HEAD can land one second after GET.
+function quoteWithStableOfferExpiry(header) {
+  const quote = structuredClone(decodePaymentRequiredHeader(header));
+  const offers = quote?.extensions?.["offer-receipt"]?.info?.offers;
+  assert.ok(Array.isArray(offers) && offers.length > 0, "offer-receipt offers");
+  const validUntil = offers.map((offer) => {
+    const until = offer?.payload?.validUntil;
+    assert.equal(Number.isInteger(until), true);
+    offer.payload.validUntil = 0;
+    return until;
+  });
+  return { quote, validUntil };
+}
+
 async function assertBareHeadChallenge(get, route, getResponse) {
   const head = await get(route, 402, { method: "HEAD" });
   assert.equal(head.body, "");
-  assert.equal(head.response.headers.get("payment-required"), getResponse.headers.get("payment-required"));
+  const headQuote = quoteWithStableOfferExpiry(head.response.headers.get("payment-required"));
+  const getQuote = quoteWithStableOfferExpiry(getResponse.headers.get("payment-required"));
+  assert.equal(headQuote.validUntil.length, getQuote.validUntil.length);
+  const headValidUntil = headQuote.validUntil[0];
+  const getValidUntil = getQuote.validUntil[0];
+  assert.ok(Math.abs(headValidUntil - getValidUntil) <= 5);
+  for (let index = 1; index < headQuote.validUntil.length; index += 1) {
+    assert.ok(Math.abs(headQuote.validUntil[index] - getQuote.validUntil[index]) <= 5);
+  }
+  // Schema, price, amount, and receiver stay exact. Only validUntil is zeroed above.
+  assert.deepEqual(headQuote.quote, getQuote.quote);
   const authenticate = head.response.headers.get("www-authenticate");
   assert.match(authenticate || "", / id="[^"]+"/);
   assert.match(authenticate || "", /expires="[^"]+"/);
