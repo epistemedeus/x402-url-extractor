@@ -90,6 +90,7 @@ settlement proof, and AI-search readiness audits.
 - Smithery: https://smithery.ai/servers/epistemedeus/x402-data-gateway
 - Remote MCP: https://agents.samedaydesk.com/mcp
 - Compact 3-tool MCP: https://agents.samedaydesk.com/mcp/compact (`search_endpoints`, `describe_endpoint`, `call_endpoint`)
+- Keyless Markdown prefix: https://agents.samedaydesk.com/md/<url> (for example https://agents.samedaydesk.com/md/https://example.com)
 - Agent Plugins 1.0 local package: [`plugins/samedaydesk-x402`](plugins/samedaydesk-x402) (not marketplace-listed)
 - Claude Code marketplace: [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) plus [`plugins/samedaydesk-extract`](plugins/samedaydesk-extract) (`samedaydesk-extract@samedaydesk-claude`; not an Anthropic official directory listing)
 - Goose native config: [`goose/`](goose/) (YAML, session flag, and deeplink; not a Goose installer)
