@@ -325,6 +325,7 @@ import {
   pageChangeHttpOutputSchema,
 } from "./page-change-http.mjs";
 import { PAGE_CHANGE_MCP_PATH, isPageChangeMcpPath, mountPageChangeMcp } from "./page-change-mcp.mjs";
+import { isCompactMcpPath, mountCompactMcp } from "./mcp-compact.mjs";
 import { buildRouteBindingReport, collectExpressBindings } from "./route-binding-inspect.mjs";
 import {
   CAREERS_BOARD_AMOUNT_ATOMIC,
@@ -684,7 +685,7 @@ const jsonParser = express.json({
 });
 app.use((req, res, next) => {
   // POST /mcp owns MCP_JSON_RPC_MAX_BYTES. The ordinary parser must not run first.
-  if (req.path === "/mcp" || isPageChangeMcpPath(req.path) || isScopedRepairPath(req.path) || isPageChangeHttpPath(req.path) || isLockfilePinDeltaPath(req.path)) return next();
+  if (req.path === "/mcp" || isCompactMcpPath(req.path) || isPageChangeMcpPath(req.path) || isScopedRepairPath(req.path) || isPageChangeHttpPath(req.path) || isLockfilePinDeltaPath(req.path)) return next();
   return jsonParser(req, res, next);
 });
 // A supported request with malformed JSON stops before its validator. Requests
@@ -1715,6 +1716,7 @@ function renderServedLlmsTxt(catalog = machineActionCatalog()) {
       origin: keylessPublicBase,
       limit: keylessTrialQuota.limit,
     }),
+    compactMcpUrl: `${new URL(PUBLIC_URL).origin}/mcp/compact`,
   });
 }
 const currentAgentCard = () => buildAgentCard({
@@ -5159,6 +5161,26 @@ if (!routeBindingInspectOnly) {
     console.log(`  paid route:  GET /extract`);
     console.log(`  construction: ${constructionAcceptance.actionCount} actions (${constructionAcceptance.getExamples} GET examples, ${constructionAcceptance.postExamples} POST bodies, ${constructionAcceptance.alternateExamples} alternate)`);
   });
+}
+
+if (!routeBindingInspectOnly) {
+  try {
+    const compact = mountCompactMcp(mcpRoutes, {
+      loopbackOrigin: `http://127.0.0.1:${PORT}`,
+      packUrl: keylessUpgradeUrl,
+      prices: {
+        read: { usd: READ_PRICE, atomic: priceToAtomic(READ_PRICE) },
+        extract: { usd: EXTRACT_PRICE, atomic: priceToAtomic(EXTRACT_PRICE) },
+        enrich: { usd: ENRICH_PRICE, atomic: priceToAtomic(ENRICH_PRICE) },
+        pack: { usd: CREDIT_PACK_PRICE_USD, atomic: priceToAtomic(CREDIT_PACK_PRICE_USD) },
+      },
+      openapiDocument: () => buildOpenApiDocument({ profile: "agentcash" }),
+    });
+    allowedServiceMethods = serviceMethods();
+    console.log(`  MCP compact: POST ${compact.path} (${compact.toolCount} tools)`);
+  } catch (error) {
+    console.error(`  /mcp/compact mount FAILED (HTTP routes unaffected): ${error.message}`);
+  }
 }
 
 // --- Paid MCP server at POST /mcp (streamable-HTTP), x402-gated ---------------

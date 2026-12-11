@@ -6,6 +6,8 @@ on:
       - '.github/workflows/ein-order-payments.yml'
       - 'order-payments/**'
       - 'package-lock.json'
+      - 'server.js'
+      - 'mcp-compact.mjs'
 
 permissions:
   contents: read

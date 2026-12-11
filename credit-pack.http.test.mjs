@@ -141,6 +141,14 @@ test("a paid credit pack redeems on /read and rejects forged tokens", { timeout:
   t.after(async () => {
     merchant.child.kill("SIGTERM");
     await facilitator.close();
+    await new Promise((resolve) => {
+      if (merchant.child.exitCode !== null || merchant.child.signalCode !== null) return resolve();
+      const kill = setTimeout(() => merchant.child.kill("SIGKILL"), 2_000);
+      merchant.child.once("exit", () => {
+        clearTimeout(kill);
+        resolve();
+      });
+    });
     await rm(dataDir, { recursive: true, force: true });
   });
 

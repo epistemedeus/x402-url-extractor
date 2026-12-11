@@ -89,6 +89,7 @@ settlement proof, and AI-search readiness audits.
 - Product page: https://samedaydesk.com/x402
 - Smithery: https://smithery.ai/servers/epistemedeus/x402-data-gateway
 - Remote MCP: https://agents.samedaydesk.com/mcp
+- Compact 3-tool MCP: https://agents.samedaydesk.com/mcp/compact (`search_endpoints`, `describe_endpoint`, `call_endpoint`)
 - Agent Plugins 1.0 local package: [`plugins/samedaydesk-x402`](plugins/samedaydesk-x402) (not marketplace-listed)
 - Claude Code marketplace: [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) plus [`plugins/samedaydesk-extract`](plugins/samedaydesk-extract) (`samedaydesk-extract@samedaydesk-claude`; not an Anthropic official directory listing)
 - Goose native config: [`goose/`](goose/) (YAML, session flag, and deeplink; not a Goose installer)
@@ -689,6 +690,11 @@ OpenAPI document remains `/openapi.json`, with `/openapi.yaml` and
 `/swagger.json` returning the same JSON document. Official MPP discovery uses
 `/mpp-openapi.json`, with `/openapi.mpp.json` as an alias. `GET /mcp` returns a free transport descriptor;
 actual MCP discovery and paid tool calls use streamable HTTP at `POST /mcp`.
+`POST /mcp/compact` is a separate stateless streamable HTTP menu with exactly three tools:
+`search_endpoints`, `describe_endpoint`, and `call_endpoint`. `GET /mcp/compact` returns 405.
+Search lists read, extract, and enrich with live USDC prices, the keyless `/try` routes, and the $5 pack.
+`call_endpoint` dispatches only to allowlisted routes on this gateway. It does not follow redirects or sign or spend funds.
+The existing `POST /mcp` tool list stays in place.
 Agents that prefer a compact instruction contract can read `/skill.md` (or
 `/SKILL.md`), while `/api/actions` returns the thirteen canonical GET actions with
 their URL, description, exact atomic USDC price, MIME type, network, and payTo.

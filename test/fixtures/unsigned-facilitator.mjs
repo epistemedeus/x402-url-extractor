@@ -7,6 +7,11 @@ import { CHAIN_CONFIGS } from "@circle-fin/x402-batching/client";
 export async function unsignedFacilitator(t) {
   const unexpected = [];
   const server = createServer((request, response) => {
+    // Cursor cloud VMs probe every new listener. That scanner is not a facilitator client.
+    if (request.headers["user-agent"] === "cursor-port-probe") {
+      response.writeHead(404).end();
+      return;
+    }
     const circle = request.url === "/v1/x402/supported";
     if (request.method !== "GET" || (!circle && request.url !== "/supported")) {
       unexpected.push([request.method, request.url]);
