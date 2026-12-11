@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: journal bytes stay the enrolled unknown-send journal
+ok 1 - journal bytes stay the enrolled unknown-send journal
+  ---
+  duration_ms: 1.037878
+  type: 'test'
+  ...
+# Subtest: route input keeps the absolute request and refuses a relative or over-timeout challenge
+ok 2 - route input keeps the absolute request and refuses a relative or over-timeout challenge
+  ---
+  duration_ms: 0.501269
+  type: 'test'
+  ...
+# Subtest: indexing echo admits resource plus bazaar and stores no signature
+ok 3 - indexing echo admits resource plus bazaar and stores no signature
+  ---
+  duration_ms: 0.272446
+  type: 'test'
+  ...
+# Subtest: extension responses keep processing, success, and rejectedReason
+ok 4 - extension responses keep processing, success, and rejectedReason
+  ---
+  duration_ms: 0.68305
+  type: 'test'
+  ...
+# Subtest: unknown send is receive-only and the journal refuses a second send
+ok 5 - unknown send is receive-only and the journal refuses a second send
+  ---
+  duration_ms: 4.13444
+  type: 'test'
+  ...
+# Subtest: sixteen-route scope keeps 722000 as balance and stops before deep-audit
+ok 6 - sixteen-route scope keeps 722000 as balance and stops before deep-audit
+  ---
+  duration_ms: 0.998473
+  type: 'test'
+  ...
+# Subtest: existing signer is called once only inside the balance prefix
+ok 7 - existing signer is called once only inside the balance prefix
+  ---
+  duration_ms: 0.81768
+  type: 'test'
+  ...
+# Subtest: settled routes, wrong money, unknown sends, and Circle stay refused
+ok 8 - settled routes, wrong money, unknown sends, and Circle stay refused
+  ---
+  duration_ms: 0.30223
+  type: 'test'
+  ...
+# Subtest: header recovery keeps the payable 402 and drops the 503 example
+ok 9 - header recovery keeps the payable 402 and drops the 503 example
+  ---
+  duration_ms: 0.28683
+  type: 'test'
+  ...
+# Subtest: corrected policy locks the measured challenges and still refuses amount drift
+ok 10 - corrected policy locks the measured challenges and still refuses amount drift
+  ---
+  duration_ms: 204.415043
+  type: 'test'
+  ...
+# Subtest: unsigned gateway challenge fails closed and URL recovery does not change the contract
+ok 11 - unsigned gateway challenge fails closed and URL recovery does not change the contract
+  ---
+  duration_ms: 2.36536
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 264.593937

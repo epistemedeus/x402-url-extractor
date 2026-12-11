@@ -1,0 +1,119 @@
+{
+  "schema": "samedaydesk.bazaar-executable-prefix-pins.v1",
+  "signed": false,
+  "paid": false,
+  "topUp": false,
+  "balanceAtomic": "722000",
+  "balanceIsSettlement": false,
+  "prefixAtomic": "555000",
+  "remainingAfterPrefixAtomic": "167000",
+  "deployment": "7e8271a4",
+  "source": "0217bd22e9283b14722594faae102c44cd754aee",
+  "facilitator": "cdp",
+  "facilitatorUrl": "https://api.cdp.coinbase.com/platform/v2/x402",
+  "network": "eip155:8453",
+  "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "payTo": "0x8904dF3DE6DFEe6a7C8cc38619d2f17806213Cee",
+  "scheme": "exact",
+  "eip712Name": "USD Coin",
+  "eip712Version": "2",
+  "maxTimeoutSeconds": 300,
+  "gateway": "refused",
+  "funding": {
+    "topUpRequested": false,
+    "topUpIsNotARefund": true,
+    "roleName": "machinePurchaseFunding",
+    "roleBound": "UnoFax/max990000",
+    "doNotReuse": "first-SDS-one-cent",
+    "mainHandlesBoundedTopUp": true,
+    "observedSettleBlob": "947ffda6b714f7cc3ef45baad9aac3a15793d495",
+    "observedAuthorityBlob": "162ab5621ed70c66e93032b7e291624569f17cbf",
+    "observedAuthorityPath": "tools/ops/lib/reservation-authority.mjs",
+    "roleLiteralPresentInThoseBlobs": false,
+    "roleResolution": "authorizeSettlement reads originalObligation(ledger.contacts, obligationId).role"
+  },
+  "adapter": [
+    {
+      "path": "checklist.mjs",
+      "bytes": 6720,
+      "sha256": "ad9faee9057b3cf66e07a1e09490633f85d420bfa0899f7501012a297d28e70d",
+      "gitBlob": "9788e12e96b5be08aca2a6528fdd80ce90abece5"
+    },
+    {
+      "path": "finite-adapter.mjs",
+      "bytes": 11789,
+      "sha256": "38d2effd2e8a5c8c5ecab529a449c46eaf90220e6e066f6dd586fc0be7c78652",
+      "gitBlob": "535643d7ba31985ea07eb51a8f434a7edaffd162"
+    },
+    {
+      "path": "finite-adapter.test.mjs",
+      "bytes": 12149,
+      "sha256": "0d4f15318f9bd8c0e5fb357730735566002a467653b7a14b4a8ec57f48fb6713",
+      "gitBlob": "8a05dd8dd410702b7f7ccb4414f4130cfd846cfb"
+    },
+    {
+      "path": "owner-canary-policy.mjs",
+      "bytes": 13330,
+      "sha256": "b064f1366dc8eb87fef26124da6a2b2ad02ebde6143ea186ed62cc6c3dae8791",
+      "gitBlob": "7c22c884d3cf93f06ec1306855dc97c88c59a044"
+    },
+    {
+      "path": "owner-canary-attempt.mjs",
+      "bytes": 6345,
+      "sha256": "5aff5554b9121d2be601eb1c0dd82f08f1c308aa13400b55e3d34f26efbe3d65",
+      "gitBlob": "fd4a29739d8cfe880ed5c317b0963e039f9ee105"
+    }
+  ],
+  "prefix": [
+    {
+      "id": "extract",
+      "amountAtomic": "5000",
+      "resource": "https://agents.samedaydesk.com/extract?url=https%3A%2F%2Fexample.com",
+      "bazaarQuery": { "url": "https://example.com" },
+      "challenge": "originals/challenges/exact-extract.json",
+      "bytes": 3122,
+      "sha256": "f89ace41168f8d24a382bb4b82d23450d8a763157b6400cfa45cdf209fd26a4f",
+      "gitBlob": "07e42efb72cf5ac8cfe6e48e11a5f91ba1810158"
+    },
+    {
+      "id": "scan",
+      "amountAtomic": "200000",
+      "resource": "https://agents.samedaydesk.com/scan?repo=owner%2Fname",
+      "bazaarQuery": { "repo": "owner/name" },
+      "challenge": "originals/challenges/exact-scan.json",
+      "bytes": 3455,
+      "sha256": "ede125005e6b835cabd26d30a01db5a03448f441bc45a46a181c10636aa3b2a4",
+      "gitBlob": "429c4cc93c066a0e6bd06c21d97fa15bc6d81f18"
+    },
+    {
+      "id": "schemaforge",
+      "amountAtomic": "250000",
+      "resource": "https://agents.samedaydesk.com/schemaforge?city=Austin&site=https%3A%2F%2Fexample-clinic.com&vertical=med-spas",
+      "bazaarQuery": { "site": "https://example-clinic.com", "vertical": "med-spas", "city": "Austin" },
+      "challenge": "originals/challenges/exact-schemaforge.json",
+      "bytes": 3247,
+      "sha256": "3979a3a8f511f401d81822f564c40c1963ad374c0955461375c41c32f458519a",
+      "gitBlob": "48973f4422e53aa08e2c132468bccfb5fb1fa82f"
+    },
+    {
+      "id": "enrich",
+      "amountAtomic": "50000",
+      "resource": "https://agents.samedaydesk.com/enrich?domain=stripe.com",
+      "bazaarQuery": { "domain": "stripe.com" },
+      "challenge": "originals/challenges/exact-enrich.json",
+      "bytes": 3188,
+      "sha256": "a2e848e8da1a982e6b47dfba1cdac77a2468bc0381ace51cb820022c5ae13141",
+      "gitBlob": "11661741fe77f531136766710b784e315476f399"
+    },
+    {
+      "id": "wallet-enrich",
+      "amountAtomic": "50000",
+      "resource": "https://agents.samedaydesk.com/wallet-enrich?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "bazaarQuery": { "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+      "challenge": "originals/challenges/exact-wallet-enrich.json",
+      "bytes": 3142,
+      "sha256": "95f1257612bef8fcab439352ac96cbae92a1592efd1d184a386dc2617e91fa91",
+      "gitBlob": "ba5e79dc341a28b68a02f8bcad17d4acd9ccd6ed"
+    }
+  ]
+}
