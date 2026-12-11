@@ -18,7 +18,7 @@ import { extractDiscoveryInfo } from "@x402/extensions/bazaar";
 import { createOfferReceiptExtension } from "@x402/extensions/offer-receipt";
 import { validateBazaarContract } from "agent-payment-integrity";
 
-import { mcpToolNameForRoute, parseLlmsPaidRoutes, validateMachineSurfaceParity } from "./machine-surface-parity.mjs";
+import { GLAMA_CONNECTOR_URL, mcpToolNameForRoute, parseLlmsPaidRoutes, validateMachineSurfaceParity } from "./machine-surface-parity.mjs";
 import { sellerPreviewDiscovery } from "./seller-preview-guide.mjs";
 import { compareMcpCatalog } from "./mcp-catalog-projection.mjs";
 import { listDeclaredAgentDiscoverySources } from "./commerce-events.mjs";
@@ -609,6 +609,7 @@ test("live free surfaces keep canonical paid routes and kill Circle as a 23rd ac
     .map(([, title, href]) => [title, href]));
   assert.equal(discoveryLinks.get("API catalog"), "https://samedaydesk.com/.well-known/api-catalog");
   assert.equal(discoveryLinks.get("OpenAPI"), new URL("/openapi.json", openapi.servers[0].url).href);
+  assert.equal(discoveryLinks.get("Glama MCP Connector"), GLAMA_CONNECTOR_URL);
   assert.equal(discoveryLinks.get("Seller integrity audit example result"), sampleLink.url);
   const mppSellerAudit = mppOpenapi.paths[SELLER_INTEGRITY_ROUTE]?.get;
   if (mppSellerAudit) {
