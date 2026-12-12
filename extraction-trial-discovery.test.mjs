@@ -14,6 +14,7 @@ import { AIAX_MAX_BYTES } from "./aiax-discovery/projection.mjs";
 import { PLATFORM_HEALTH_CARDS } from "./platform-health.mjs";
 import { FREE_PAGE_COMPARE_SKILL_ID, omitFreePageCompareAgentSkill, omitFreePageCompareLlmsSection } from "./page-change-free-surface.mjs";
 import { compareMcpCatalog, historicalMcpDescriptorView } from "./mcp-catalog-projection.mjs";
+import { omitGlamaConnectorDiscoveryLine } from "./machine-surface-parity.mjs";
 
 const BASE = "c2aeb77a8546c1d8bb7b27473fc466b373538c72";
 const origin = "https://agents.samedaydesk.com";
@@ -123,7 +124,7 @@ test("each machine entry discovers canonical trial request and truthful availabi
 
 // Remove precisely the admitted pointer additions, then compare entire documents.
 function withoutLink(route, response) {
-  if (route === "/llms.txt") return omitFreePageCompareLlmsSection(response.text.replace(/^- Walletless extraction trial contract \(current availability, request and limits\): https:\/\/[^\n]+\n/m, ""));
+  if (route === "/llms.txt") return omitGlamaConnectorDiscoveryLine(omitFreePageCompareLlmsSection(response.text.replace(/^- Walletless extraction trial contract \(current availability, request and limits\): https:\/\/[^\n]+\n/m, "")));
   if (["/skill.md", "/SKILL.md"].includes(route)) return response.text.replace(/^- Walletless extraction trial contract \(current availability, request and limits\): https:\/\/[^\n]+\n/m, "");
   const value = structuredClone(response.json);
   if (route.includes("openapi") || route === "/swagger.json") delete value["x-service-info"].docs.extractionTrial;
@@ -213,7 +214,7 @@ test("exact admitted base preserves paid documents, challenges, MCP tools and al
   await admitted.stop();
   await t.test("exact measurement base preserves all sixteen full entries, paid challenge, MCP tools and human bytes", () => {
     const comparable = structuredClone(fullActual);
-    comparable["/llms.txt"] = omitFreePageCompareLlmsSection(comparable["/llms.txt"]);
+    comparable["/llms.txt"] = omitGlamaConnectorDiscoveryLine(omitFreePageCompareLlmsSection(comparable["/llms.txt"]));
     for (const route of ["/.well-known/agent-card.json", "/.well-known/agent.json"]) comparable[route] = omitFreePageCompareAgentSkill(comparable[route]);
     assert.deepEqual(comparable, fullExpected);
     assert.match(fullActual["/llms.txt"], /compare_page_observations/);

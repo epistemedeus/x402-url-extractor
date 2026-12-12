@@ -9,6 +9,8 @@ import {
   formatLlmsPrice,
   mcpToolNameForRoute,
   parseLlmsPaidRoutes,
+  GLAMA_CONNECTOR_URL,
+  omitGlamaConnectorDiscoveryLine,
   renderLlmsTxt,
   buildRootPaidRoutes,
   validateMachineSurfaceParity,
@@ -418,4 +420,15 @@ test("free comparison is an additive llms section and not a paid route", () => {
   const example = JSON.parse(advertised.slice(advertised.indexOf("Input example: ") + "Input example: ".length).split("\n")[0]);
   assert.deepEqual(example, pageChangeRequestExample());
   assert.equal(validateMachineSurfaceParity(surfaces({ llms: advertised })).llmsCanonicalCount, actions.length);
+});
+
+test("connection instructions link the Glama connector once", () => {
+  const llms = surfaces().llms;
+  const discovery = llms.split("## Discovery\n")[1].split("\n## ")[0];
+  const line = `- [Glama MCP Connector](${GLAMA_CONNECTOR_URL}): Public connector page for the SameDayDesk machine commerce gateway.`;
+  assert.equal(discovery.includes(line), true);
+  assert.equal(llms.split(GLAMA_CONNECTOR_URL).length, 2);
+  assert.equal(omitGlamaConnectorDiscoveryLine(llms).includes(GLAMA_CONNECTOR_URL), false);
+  assert.equal(parseLlmsPaidRoutes(llms).some((entry) => entry.url === GLAMA_CONNECTOR_URL), false);
+  assert.equal(llms.includes("\u2014"), false);
 });

@@ -16,6 +16,13 @@ import { renderCallerResultClientGuide } from "./caller-result-client-entry.mjs"
 import { renderFreePageCompareLlmsSection } from "./page-change-free-surface.mjs";
 import { renderSellerPreviewGuide } from "./seller-preview-guide.mjs";
 
+export const GLAMA_CONNECTOR_URL = "https://glama.ai/mcp/connectors/io.github.epistemedeus/x402-data-gateway";
+const GLAMA_CONNECTOR_DISCOVERY_LINE = `- [Glama MCP Connector](${GLAMA_CONNECTOR_URL}): Public connector page for the SameDayDesk machine commerce gateway.`;
+
+export function omitGlamaConnectorDiscoveryLine(text) {
+  return String(text).replace(`${GLAMA_CONNECTOR_DISCOVERY_LINE}\n`, "");
+}
+
 export const CIRCLE_ALTERNATE_KIND = "circle-alternate";
 
 export const SURFACE_POLICY = Object.freeze({
@@ -169,6 +176,7 @@ ${alternate ? "4. The Circle Gateway route advertises GatewayWalletBatched x402 
 
 ## Discovery
 ${extractionTrialDiscovery ? `- Walletless extraction trial contract (current availability, request and limits): ${extractionTrialDiscovery}\n` : ""}${apiCatalogUrl ? `- [API catalog](${apiCatalogUrl}): Canonical registry of machine interfaces.\n` : ""}- [OpenAPI](${publicOrigin}/openapi.json): Request parameters and response schemas.
+${GLAMA_CONNECTOR_DISCOVERY_LINE}
 ${compactMcpUrl ? `- [Compact MCP](${compactMcpUrl}): POST /mcp/compact exposes search_endpoints, describe_endpoint, and call_endpoint. Empty search lists read, extract, and enrich with live USDC prices, keyless /try routes, and the $5 pack at /credits/pack-100. call_endpoint stays on this gateway, does not follow redirects, and does not sign or spend.\n` : ""}${sellerAuditSampleUrl ? `- [Seller integrity audit example result](${sellerAuditSampleUrl}): Free synthetic JSON. This read does not run an audit or require payment.\n` : ""}- x402 manifest: ${publicOrigin}/.well-known/x402
 - Skill contract: ${publicOrigin}/skill.md
 - Agent skills index: ${publicOrigin}/.well-known/skills/index.json
