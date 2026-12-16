@@ -1,5 +1,7 @@
 # SameDayDesk x402 and MPP Data Gateway
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-epistemedeus-x402-url-extractor-c7f44d55/badge.svg)](https://www.tensorblock.co/mcp/servers/github-epistemedeus-x402-url-extractor-c7f44d55)
+
 ## Optional bounded batch extraction
 
 Paid `GET /extract` and `GET /read` (and MCP `extract` / `read`) return a typed
